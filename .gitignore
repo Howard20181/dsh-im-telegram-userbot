@@ -10,3 +10,5 @@ tg.env
 state/
 .dev-session/
 logs/
+
+*.tgz
