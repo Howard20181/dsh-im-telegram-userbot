@@ -1,0 +1,12 @@
+node_modules/
+__pycache__/
+*.pyc
+
+# 会话文件与 api_hash 等价于账号凭据，绝不入库
+*.session
+*.session-journal
+.env
+tg.env
+state/
+.dev-session/
+logs/

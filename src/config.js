@@ -1,0 +1,52 @@
+/**
+ * Operator configuration of the Telegram userbot adapter.
+ *
+ * `sessionFile`, `apiId`, `apiHash` and `python` are required: the daemon cannot start
+ * without an authorized Telethon session and the interpreter that has Telethon installed.
+ * Everything else has a working default.
+ *
+ * @module dsh-im-telegram-userbot/config
+ */
+
+import z from '@deepseek-ai/schemastery'
+
+/** Validated row configuration. */
+export const Config = z.object({
+  /** Stable account label of `bot.id` (`telegram:<account>`); it is the value `sources[].bot` matches. */
+  account: z.string().default('default'),
+  /** Absolute path of the authorized Telethon SQLite session file. */
+  sessionFile: z.string().required(),
+  /** Telegram `api_id` of the account (my.telegram.org). */
+  apiId: z.number().required(),
+  /** Telegram `api_hash` of the account; keep it out of the repository. */
+  apiHash: z.string().required(),
+  /** Interpreter that can `import telethon` (usually `<project>/.venv/Scripts/python.exe`). */
+  python: z.string().required(),
+  /** Directory holding `daemon/`; defaults to the directory above this package's `src/`. */
+  projectDir: z.string(),
+  /** Directory or file the daemon appends its log to; defaults to `<projectDir>/logs/daemon.log`. */
+  logFile: z.string(),
+  /** Where uploaded and downloaded media are staged; defaults to `<session dir>/media`. */
+  mediaDir: z.string(),
+  /** Loopback address the daemon binds. */
+  host: z.string().default('127.0.0.1'),
+  /** Fixed daemon port; `0` lets the daemon pick one and publish it in a port file. */
+  port: z.natural().default(0),
+  /** Bearer token of the daemon; generated per process when omitted. */
+  token: z.string(),
+  /** Start the daemon with the adapter; `false` attaches to one that is already running. */
+  autostart: z.boolean().default(true),
+  /** Deadline of one daemon request (connect, send, history). */
+  requestTimeoutMs: z.natural().default(30000),
+  /** How long one `events` long poll blocks before it answers empty. */
+  pollTimeoutMs: z.natural().default(25000),
+  /** Daemon-side rate limits: tokens per second per chat and across the account. */
+  perChatRate: z.number().default(1),
+  globalRate: z.number().default(5),
+  /** Event ring size the daemon keeps for a reconnecting adapter. */
+  eventBuffer: z.natural().default(2000),
+  /** Log every decoded inbound event; noisy, for diagnosis only. */
+  debug: z.boolean().default(false),
+})
+
+export default Config
