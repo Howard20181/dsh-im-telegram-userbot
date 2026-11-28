@@ -1,0 +1,43 @@
+{
+  "name": "dsh-im-telegram-userbot",
+  "version": "0.1.0",
+  "description": "Telegram MTProto userbot adapter for DeepSeek Harness's IM connector (@deepseek-ai/dsh-im)",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "daemon",
+    "scripts/login.py",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.21.0",
+    "dsh": ">=0.2.3-alpha.3 <0.3.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0-alpha.2",
+    "@deepseek-ai/cordis-plugin-im-core": "^5.0.1-alpha.2",
+    "@deepseek-ai/schemastery": "~3.20.0-alpha.2"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.2.0-alpha.2",
+    "@deepseek-ai/cordis-plugin-http": "^1.6.1-alpha.2",
+    "@deepseek-ai/cordis-plugin-im-core": "5.0.1-alpha.2",
+    "@deepseek-ai/schemastery": "3.20.0-alpha.2"
+  },
+  "scripts": {
+    "test": "node --test tests/"
+  }
+}
