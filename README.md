@@ -63,8 +63,16 @@ Telegram ──MTProto──▶ Python daemon (Telethon, 常驻) ──127.0.0.1
 ## 安装
 
 ```powershell
-dsh plugin --profile <profile> add C:\dev\repo\dsh-im-telegram-userbot
+cd C:\dev\repo\dsh-im-telegram-userbot
+npm pack                                  # 产出 dsh-im-telegram-userbot-0.1.0.tgz
+dsh plugin --profile <profile> add .\dsh-im-telegram-userbot-0.1.0.tgz
 ```
+
+用 tarball 而不是直接 `add` 这个目录：直接加目录时 pnpm 建的是链接，会提示
+「链接依赖无法从目标 node_modules 解析 peer 依赖」；tarball 安装后 peer 依赖由 profile 的安装树解析，
+`@deepseek-ai/cordis` 与 IM 内核保持**同一份实例**。
+
+本仓自己的 `node_modules` 只服务于单测（`npm install` 装 devDependencies），不参与 profile 运行时。
 
 包内 `cordis.patch.yml` 插入一行 **默认禁用** 的 `im-telegram`：凭据与会话路径属于运维配置，
 请在 profile 自己的 `cordis.patch.yml` 里启用并填写：
