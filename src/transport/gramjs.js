@@ -568,6 +568,204 @@ export class GramjsTransport {
   }
 
   /**
+   * Sticker packs installed on the account.
+   *
+   * @returns {Promise<{sets: object[]}>} one row per pack.
+   */
+  async stickerSets() {
+    const all = await this.#call(() => this.client.invoke(new Api.messages.GetAllStickers({ hash: 0 })))
+    return {
+      sets: (all.sets ?? []).map(set => ({
+        shortName: set.shortName,
+        title: set.title,
+        count: num(set.count),
+      })),
+    }
+  }
+
+  /**
+   * The stickers of one pack, in pack order, so a caller can pick by index.
+   *
+   * @param {string} shortName - pack short name.
+   * @returns {Promise<{title: string, stickers: object[]}>} the pack.
+   */
+  async stickers(shortName) {
+    const set = await this.#call(() => this.client.invoke(new Api.messages.GetStickerSet({
+      stickerset: new Api.InputStickerSetShortName({ shortName }),
+      hash: 0,
+    })))
+    return {
+      title: set.set?.title ?? shortName,
+      stickers: (set.documents ?? []).map((doc, index) => {
+        const sticker = (doc.attributes ?? []).find(attribute => attribute.className === 'DocumentAttributeSticker')
+        return { index, mime: doc.mimeType, size: num(doc.size), emoji: sticker?.alt ?? '' }
+      }),
+    }
+  }
+
+  /**
+   * GIFs the account saved, which Telegram fills with the ones it sent recently.
+   *
+   * @returns {Promise<{gifs: object[]}>} one row per GIF, newest first.
+   */
+  async gifs() {
+    const saved = await this.#call(() => this.client.invoke(new Api.messages.GetSavedGifs({ hash: 0 })))
+    return {
+      gifs: (saved.gifs ?? []).map((doc, index) => ({
+        index,
+        mime: doc.mimeType,
+        size: num(doc.size),
+        width: num((doc.attributes ?? []).find(attribute => attribute.className === 'DocumentAttributeImageSize')?.w),
+        height: num((doc.attributes ?? []).find(attribute => attribute.className === 'DocumentAttributeImageSize')?.h),
+      })),
+    }
+  }
+
+  /**
+   * Post one already-uploaded document as its own message: a sticker stays a sticker and a
+   * GIF stays a GIF because the original attributes travel with it.
+   *
+   * @param {{ chatId: number, doc: object, caption?: string, replyTo?: number }} body - what to post.
+   * @returns {Promise<{messageId: number}>} the new message.
+   */
+  async #sendDocument(body) {
+    const peer = await this.#input(body.chatId)
+    const doc = body.doc
+    const media = new Api.InputMediaDocument({
+      id: new Api.InputDocument({ id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference }),
+      attributes: doc.attributes,
+    })
+    const sent = await this.#call(() => this.client.invoke(new Api.messages.SendMedia({
+      peer,
+      media,
+      message: body.caption ?? '',
+      randomId: randomBytes(8).readBigInt64LE(),
+    })))
+    // Different layers answer with `UpdateShortSentMessage` or a full `Updates` envelope.
+    const id = num(sent.id)
+      ?? num((sent.updates ?? []).find(update => update.className === 'UpdateMessageID')?.id)
+      ?? num((sent.updates ?? []).find(update => update.className === 'UpdateNewMessage')?.message?.id)
+    if (id === undefined) throw new TransportError('platform_error', '贴纸已提交，但平台没有返回消息编号')
+    return { messageId: id }
+  }
+
+  /**
+   * Send one sticker of an installed pack.
+   *
+   * @param {{ chatId: number, shortName: string, index: number, caption?: string }} body - the sticker.
+   * @returns {Promise<{messageId: number}>} the sent message.
+   */
+  async sendSticker(body) {
+    const set = await this.#call(() => this.client.invoke(new Api.messages.GetStickerSet({
+      stickerset: new Api.InputStickerSetShortName({ shortName: body.shortName }),
+      hash: 0,
+    })))
+    const documents = set.documents ?? []
+    const doc = documents[body.index ?? 0]
+    if (doc === undefined) {
+      throw new TransportError('not_found', `贴纸包 ${body.shortName} 没有第 ${body.index ?? 0} 个贴纸（共 ${documents.length} 个）`)
+    }
+    return this.#sendDocument({ chatId: body.chatId, doc, caption: body.caption })
+  }
+
+  /**
+   * Send one saved GIF.
+   *
+   * @param {{ chatId: number, index: number, caption?: string }} body - the GIF index.
+   * @returns {Promise<{messageId: number}>} the sent message.
+   */
+  async sendGif(body) {
+    const saved = await this.#call(() => this.client.invoke(new Api.messages.GetSavedGifs({ hash: 0 })))
+    const documents = saved.gifs ?? []
+    const doc = documents[body.index ?? 0]
+    if (doc === undefined) {
+      throw new TransportError('not_found', `没有第 ${body.index ?? 0} 个收藏动图（共 ${documents.length} 个）`)
+    }
+    return this.#sendDocument({ chatId: body.chatId, doc, caption: body.caption })
+  }
+
+  /**
+   * Bytes of one pack sticker, so a caller can look at what it is about to send.
+   *
+   * The `emoji` a pack advertises is a hint, not a description; the picture is the only reliable
+   * source for what a sticker shows.
+   *
+   * @param {{ shortName: string, index: number }} body - which sticker.
+   * @returns {Promise<{data: Buffer, mime: string, name: string, emoji: string}>} the image.
+   */
+  async stickerFile(body) {
+    const set = await this.#call(() => this.client.invoke(new Api.messages.GetStickerSet({
+      stickerset: new Api.InputStickerSetShortName({ shortName: body.shortName }),
+      hash: 0,
+    })))
+    const doc = (set.documents ?? [])[body.index ?? 0]
+    if (doc === undefined) throw new TransportError('not_found', `贴纸包 ${body.shortName} 没有第 ${body.index ?? 0} 个贴纸`)
+    const data = await this.#call(() => this.client.downloadMedia(doc, {}))
+    if (!Buffer.isBuffer(data) || data.length === 0) {
+      throw new TransportError('platform_error', `第 ${body.index ?? 0} 个贴纸没有下载到内容`)
+    }
+    const sticker = (doc.attributes ?? []).find(attribute => attribute.className === 'DocumentAttributeSticker')
+    return {
+      data,
+      mime: doc.mimeType ?? 'image/webp',
+      name: `sticker-${body.shortName}-${body.index ?? 0}`,
+      emoji: sticker?.alt ?? '',
+    }
+  }
+
+  /**
+   * Bytes of one saved GIF, for the same reason as {@link stickerFile}.
+   *
+   * @param {{ index: number }} body - which GIF.
+   * @returns {Promise<{data: Buffer, mime: string, name: string}>} the animation.
+   */
+  async gifFile(body) {
+    const saved = await this.#call(() => this.client.invoke(new Api.messages.GetSavedGifs({ hash: 0 })))
+    const doc = (saved.gifs ?? [])[body.index ?? 0]
+    if (doc === undefined) throw new TransportError('not_found', `没有第 ${body.index ?? 0} 个收藏动图`)
+    const data = await this.#call(() => this.client.downloadMedia(doc, {}))
+    if (!Buffer.isBuffer(data) || data.length === 0) {
+      throw new TransportError('platform_error', `第 ${body.index ?? 0} 个动图没有下载到内容`)
+    }
+    return { data, mime: doc.mimeType ?? 'video/mp4', name: `gif-${body.index ?? 0}` }
+  }
+
+  /**
+   * Rewrite one of this account's messages.
+   *
+   * @param {{ chatId: number, messageId: number, html?: string, text?: string }} body - new content.
+   * @returns {Promise<{messageId: number}>} the edited message.
+   */
+  async edit(body) {
+    const entity = await this.#input(body.chatId)
+    const result = await this.#call(() => this.client.editMessage(entity, {
+      message: body.messageId,
+      text: body.html || body.text || '',
+      parseMode: body.html ? 'html' : undefined,
+    }))
+    const id = num(result?.id) ?? body.messageId
+    return { messageId: id }
+  }
+
+  /**
+   * Forward messages from one chat into another, which is how any existing sticker, GIF or
+   * album reaches a chat without downloading and re-uploading it.
+   *
+   * @param {{ fromChatId: number, toChatId: number, messageIds: number[] }} body - what to move.
+   * @returns {Promise<{messageIds: number[]}>} the ids the copies got in the target chat.
+   */
+  async forward(body) {
+    const from = await this.#input(body.fromChatId)
+    const to = await this.#input(body.toChatId)
+    const sent = await this.#call(() => this.client.forwardMessages({
+      fromPeer: from,
+      toPeer: to,
+      messages: body.messageIds,
+    }))
+    return { messageIds: (sent ?? []).map(item => num(item?.id)).filter(id => id !== undefined) }
+  }
+
+  /**
    * History in one direction, oldest first: `afterId` reads forward from a message,
    * `beforeId` reads backward from one. A large `limit` is paged because the platform caps
    * one request at 100 messages.

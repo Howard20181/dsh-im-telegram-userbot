@@ -13,8 +13,15 @@
  *   node scripts/tg.mjs mentions --chat <id|@username> [--limit N] [--json]
  *   node scripts/tg.mjs stats --chat <id|@username> [--limit N] [--json]
  *   node scripts/tg.mjs media --chat <id|@username> --id ID [--out PATH] [--json]
- *   node scripts/tg.mjs send --chat <id|@username> (--text "…" | --text-file PATH) [--send]
- *   node scripts/tg.mjs reply --chat <id|@username> --id ID (--text "…" | --text-file PATH) [--send]
+ *   node scripts/tg.mjs send --chat <id|@username> (--text "…" | --text-file PATH | --file PATH) [--kind photo|animation|sticker|document] [--send]
+ *   node scripts/tg.mjs reply --chat <id|@username> --id ID (--text "…" | --text-file PATH | --file PATH) [--send]
+ *   node scripts/tg.mjs edit --chat <id|@username> --id ID (--text "…" | --text-file PATH) [--send]
+ *   node scripts/tg.mjs delete --chat <id|@username> (--id ID | --ids 1,2) [--send]
+ *   node scripts/tg.mjs forward --chat <目标> --from <来源> --id ID [--send]
+ *   node scripts/tg.mjs stickers [--set <shortName>] [--json]
+ *   node scripts/tg.mjs gifs [--json]
+ *   node scripts/tg.mjs send-sticker --chat <id|@username> --set <shortName> [--index N] [--send]
+ *   node scripts/tg.mjs send-gif --chat <id|@username> [--index N] [--send]
  *
  * Credentials: `DSH_TG_API_ID` / `DSH_TG_API_HASH`, or `state/telegram.env`
  * (or `DSH_TG_ENV_FILE`). Session: `state/session.txt` (or `DSH_TG_SESSION_FILE`).
@@ -137,6 +144,40 @@ function mediaNote(media) {
   if (media === null || media === undefined) return ''
   const size = typeof media.size === 'number' ? `${Math.round(media.size / 1024)}KB` : ''
   return [media.kind, media.mime ?? '', size].filter(Boolean).join(' ')
+}
+
+/** MIME by file extension, for the upload the platform needs before a file can be sent. */
+const MIME_BY_EXTENSION = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
+  mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', m4v: 'video/x-m4v',
+  pdf: 'application/pdf', zip: 'application/zip', txt: 'text/plain',
+}
+
+/**
+ * The MIME a file is uploaded as.
+ *
+ * @param {string} path - local file path.
+ * @returns {string} its MIME type.
+ */
+function guessMime(path) {
+  const extension = String(path).split('.').pop()?.toLowerCase() ?? ''
+  return MIME_BY_EXTENSION[extension] ?? 'application/octet-stream'
+}
+
+/**
+ * How a file should be posted, from its extension.
+ *
+ * `photo`/`animation` are the two the platform renders inline; anything else is a document.
+ *
+ * @param {string} path - local file path.
+ * @returns {'photo'|'animation'|'sticker'|'document'} the media kind.
+ */
+function guessKind(path) {
+  const extension = String(path).split('.').pop()?.toLowerCase() ?? ''
+  if (['jpg', 'jpeg', 'png', 'webp'].includes(extension)) return 'photo'
+  if (['gif', 'mp4', 'webm', 'mov', 'm4v'].includes(extension)) return 'animation'
+  if (extension === 'tgs') return 'sticker'
+  return 'document'
 }
 
 /**
@@ -412,23 +453,176 @@ try {
   } else if (command === 'send' || command === 'reply') {
     const chatId = chatIdOf(chatArg)
     const textFile = flag('text-file', undefined)
+    const filePath = flag('file', undefined)
     let body = flag('text', undefined)
     if (textFile !== undefined && textFile !== true) {
       body = (await readFile(resolve(String(textFile)), 'utf8')).trim()
     }
-    if (body === undefined || body === true || String(body).trim() === '') fail('需要 --text "内容" 或 --text-file <路径>')
+    const caption = body === undefined || body === true ? '' : String(body)
+    const hasFile = filePath !== undefined && filePath !== true
+    if (!hasFile && caption.trim() === '') fail('需要 --text、--text-file 或 --file')
     const replyTo = command === 'reply' ? Number(flag('id', 0)) : undefined
     if (command === 'reply' && (!Number.isFinite(replyTo) || replyTo <= 0)) fail('reply 需要 --id <被回复的消息编号>')
+    const kindFlag = flag('kind', undefined)
+    const kind = hasFile ? String(kindFlag === undefined || kindFlag === true ? guessKind(String(filePath)) : kindFlag) : undefined
     if (flag('send', false) !== true) {
-      console.log(`[dry-run] 将要${replyTo === undefined ? '发送到' : `回复 #${replyTo}，会话`} ${chatId}：`)
-      console.log(String(body))
+      const what = hasFile ? `文件 ${resolve(String(filePath))}（${kind}）` : '文字'
+      console.log(`[dry-run] 将要${replyTo === undefined ? '发送到' : `回复 #${replyTo}，会话`} ${chatId}：${what}`)
+      if (caption !== '') console.log(caption)
       console.log('加 --send 才真正发送')
     } else {
-      const result = await transport.send({ chatId, text: String(body), ...(replyTo === undefined ? {} : { replyTo }) })
-      await recordReply(chatId, result.messageId, String(body))
+      let mediaToken
+      if (hasFile) {
+        const target = resolve(String(filePath))
+        const data = await readFile(target)
+        const uploaded = await transport.upload(data, { name: basename(target), mime: guessMime(target) })
+        mediaToken = uploaded.token
+      }
+      const result = await transport.send({
+        chatId,
+        text: caption,
+        ...(mediaToken === undefined ? {} : { mediaToken, mediaKind: kind }),
+        ...(replyTo === undefined ? {} : { replyTo }),
+      })
+      // Only text replies are recorded: the ledger answers "did I say this", which a sticker does not.
+      if (mediaToken === undefined) await recordReply(chatId, result.messageId, caption)
       const channel = channelIdOf(chatId)
       const link = channel === null ? '' : ` https://t.me/c/${channel}/${result.messageId}`
-      console.log(`已发送 messageId=${result.messageId}${link}（已记入 state/agent-replies.json，之后读取会标 agent-reply）`)
+      console.log(`已发送 messageId=${result.messageId}${link}`)
+    }
+  } else if (command === 'stickers') {
+    const setName = flag('set', undefined)
+    if (setName === undefined || setName === true) {
+      const { sets } = await transport.stickerSets()
+      if (json) {
+        console.log(JSON.stringify({ sets }, null, 2))
+      } else if (sets.length === 0) {
+        console.log('(账户没有安装贴纸包)')
+      } else {
+        for (const set of sets) console.log(`${set.shortName}\t${set.count}\t${set.title}`)
+      }
+    } else {
+      const pack = await transport.stickers(String(setName))
+      if (json) {
+        console.log(JSON.stringify(pack, null, 2))
+      } else {
+        console.log(`${pack.title} (${pack.stickers.length} 个)`)
+        for (const sticker of pack.stickers) {
+          console.log(`${sticker.index}\t${sticker.emoji || '-'}\t${Math.round(sticker.size / 1024)}KB\t${sticker.mime}`)
+        }
+      }
+    }
+  } else if (command === 'gifs') {
+    const { gifs } = await transport.gifs()
+    if (json) {
+      console.log(JSON.stringify({ gifs }, null, 2))
+    } else if (gifs.length === 0) {
+      console.log('(账户没有收藏动图；Telegram 会把发过的 GIF 自动存进这个列表)')
+    } else {
+      for (const gif of gifs) {
+        console.log(`${gif.index}\t${Math.round(gif.size / 1024)}KB\t${gif.width ?? '?'}x${gif.height ?? '?'}\t${gif.mime}`)
+      }
+    }
+  } else if (command === 'send-sticker') {
+    const chatId = chatIdOf(chatArg)
+    const setName = flag('set', undefined)
+    if (setName === undefined || setName === true) fail('需要 --set <贴纸包 shortName>（先运行 stickers 查看）')
+    const index = Number(flag('index', 0))
+    if (flag('send', false) !== true) {
+      console.log(`[dry-run] 将要把贴纸包 ${setName} 的第 ${index} 个贴纸发到 ${chatId}`)
+      console.log('加 --send 才真正发送')
+    } else {
+      const result = await transport.sendSticker({ chatId, shortName: String(setName), index })
+      const channel = channelIdOf(chatId)
+      console.log(`已发送贴纸 messageId=${result.messageId}${channel === null ? '' : ` https://t.me/c/${channel}/${result.messageId}`}`)
+    }
+  } else if (command === 'send-gif') {
+    const chatId = chatIdOf(chatArg)
+    const index = Number(flag('index', 0))
+    if (flag('send', false) !== true) {
+      console.log(`[dry-run] 将要把收藏的第 ${index} 个动图发到 ${chatId}`)
+      console.log('加 --send 才真正发送')
+    } else {
+      const result = await transport.sendGif({ chatId, index })
+      const channel = channelIdOf(chatId)
+      console.log(`已发送动图 messageId=${result.messageId}${channel === null ? '' : ` https://t.me/c/${channel}/${result.messageId}`}`)
+    }
+  } else if (command === 'sticker-file' || command === 'gif-file') {
+    const isSticker = command === 'sticker-file'
+    const setName = flag('set', undefined)
+    if (isSticker && (setName === undefined || setName === true)) fail('需要 --set <贴纸包 shortName>')
+    const index = Number(flag('index', 0))
+    const file = isSticker
+      ? await transport.stickerFile({ shortName: String(setName), index })
+      : await transport.gifFile({ index })
+    const extension = file.mime.includes('webp') ? 'webp'
+      : file.mime.includes('png') ? 'png'
+        : file.mime.includes('gif') ? 'gif'
+          : file.mime.includes('webm') ? 'webm'
+            : file.mime.includes('mp4') ? 'mp4' : 'bin'
+    const out = flag('out', join(ROOT, 'state', 'media', `${file.name}.${extension}`))
+    await mkdir(dirname(resolve(String(out))), { recursive: true })
+    await writeFile(resolve(String(out)), file.data)
+    if (json) {
+      console.log(JSON.stringify({ path: resolve(String(out)), mime: file.mime, size: file.data.length, emoji: file.emoji ?? '' }, null, 2))
+    } else {
+      console.log(`${resolve(String(out))} ${file.mime} ${file.data.length} bytes${file.emoji === undefined ? '' : ` emoji=${JSON.stringify(file.emoji)}`}`)
+      console.log('用 read_image 看一眼再决定发不发；动图/动画贴纸用 ffmpeg 抽帧')
+    }
+  } else if (command === 'edit') {
+    const chatId = chatIdOf(chatArg)
+    if (idArg === undefined || idArg === true) fail('需要 --id <要编辑的消息编号>')
+    const textFile = flag('text-file', undefined)
+    let body = flag('text', undefined)
+    if (textFile !== undefined && textFile !== true) body = (await readFile(resolve(String(textFile)), 'utf8')).trim()
+    if (body === undefined || body === true || String(body).trim() === '') fail('需要 --text "新内容" 或 --text-file <路径>')
+    if (flag('send', false) !== true) {
+      console.log(`[dry-run] 将要把 #${idArg} 改成：`)
+      console.log(String(body))
+      console.log('加 --send 才真正修改')
+    } else {
+      const result = await transport.edit({ chatId, messageId: Number(idArg), text: String(body) })
+      console.log(`已修改 messageId=${result.messageId}（原消息保留编号，群里显示「已编辑」）`)
+    }
+  } else if (command === 'delete') {
+    const chatId = chatIdOf(chatArg)
+    const targets = [idArg, flag('ids', undefined)]
+      .filter(value => value !== undefined && value !== true)
+      .flatMap(value => String(value).split(','))
+      .map(Number)
+      .filter(value => Number.isFinite(value) && value > 0)
+    if (targets.length === 0) fail('需要 --id <消息编号> 或 --ids 1,2,3')
+    if (flag('send', false) !== true) {
+      console.log(`[dry-run] 将要删除 ${chatId} 中的 ${targets.map(id => `#${id}`).join(', ')}（对所有人撤销）`)
+      console.log('加 --send 才真正删除')
+    } else {
+      const result = await transport.delete({ chatId, messageIds: targets })
+      const ledger = await readLedger()
+      let changed = false
+      for (const id of targets) {
+        delete ledger.replies[`${chatId}:${id}`]
+        changed = true
+      }
+      if (changed) {
+        await mkdir(dirname(LEDGER), { recursive: true })
+        await writeFile(LEDGER, `${JSON.stringify(ledger, null, 2)}\n`, 'utf8')
+      }
+      console.log(`已删除 ${result.deleted} 条`)
+    }
+  } else if (command === 'forward') {
+    const toChatId = chatIdOf(chatArg)
+    const fromFlag = flag('from', undefined)
+    if (fromFlag === undefined || fromFlag === true) fail('需要 --from <来源会话 id>')
+    const fromChatId = chatIdOf(String(fromFlag))
+    if (idArg === undefined || idArg === true) fail('需要 --id <来源消息编号>')
+    if (flag('send', false) !== true) {
+      console.log(`[dry-run] 将要把 ${fromChatId} 的 #${idArg} 转发到 ${toChatId}`)
+      console.log('加 --send 才真正转发')
+    } else {
+      const result = await transport.forward({ fromChatId, toChatId, messageIds: [Number(idArg)] })
+      const channel = channelIdOf(toChatId)
+      const link = channel === null || result.messageIds.length === 0 ? '' : ` https://t.me/c/${channel}/${result.messageIds[0]}`
+      console.log(`已转发 messageId=${result.messageIds.join(',')}${link}`)
     }
   } else if (command === 'media') {
     const chatId = chatIdOf(chatArg)
@@ -449,7 +643,7 @@ try {
       console.log(`${resolve(String(out))} ${file.mime} ${file.size} bytes`)
     }
   } else {
-    fail('用法：chats | read | stats | mentions | message | admins | media | send | reply（见文件头）')
+    fail('用法：chats | read | stats | mentions | message | admins | media | send | reply | edit | delete | forward | stickers | gifs | send-sticker | send-gif（见文件头）')
   }
 } finally {
   await transport.stop()

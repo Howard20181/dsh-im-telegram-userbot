@@ -289,3 +289,93 @@ test('admins carry the rank that identifies a hidden poster', async () => {
   assert.equal(admins[1].rank, '')
   assert.equal(admins[1].creator, false)
 })
+
+test('edit rewrites the message in place', async () => {
+  const calls = []
+  const transport = transportWith({
+    getEntity: async () => group,
+    editMessage: async (entity, params) => { calls.push(params); return { id: params.message } },
+  })
+  const result = await transport.edit({ chatId: -1000000001001, messageId: 7, text: 'fixed' })
+  assert.equal(result.messageId, 7)
+  assert.equal(calls[0].text, 'fixed')
+})
+
+test('forward reports the ids the copies got', async () => {
+  const transport = transportWith({
+    getEntity: async () => group,
+    forwardMessages: async () => [{ id: 101 }, { id: 102 }],
+  })
+  const result = await transport.forward({ fromChatId: -1000000001001, toChatId: -1000000001002, messageIds: [7, 8] })
+  assert.deepEqual(result.messageIds, [101, 102])
+})
+
+test('delete revokes for everyone and reports the count', async () => {
+  const calls = []
+  const transport = transportWith({
+    getEntity: async () => group,
+    deleteMessages: async (entity, ids, options) => { calls.push({ ids, options }); return [] },
+  })
+  const result = await transport.delete({ chatId: -1000000001001, messageIds: [7, 8] })
+  assert.equal(result.deleted, 2)
+  assert.deepEqual(calls[0].ids, [7, 8])
+  assert.equal(calls[0].options.revoke, true)
+})
+
+test('a sticker pack lists its stickers with the emoji it advertises', async () => {
+  const transport = transportWith({
+    invoke: async () => ({
+      set: { title: 'Pack' },
+      documents: [
+        { id: 1, mimeType: 'image/webp', size: 100, attributes: [{ className: 'DocumentAttributeSticker', alt: '💤' }] },
+        { id: 2, mimeType: 'image/webp', size: 200, attributes: [{ className: 'DocumentAttributeSticker', alt: '🐟' }] },
+      ],
+    }),
+  })
+  const pack = await transport.stickers('Ann')
+  assert.equal(pack.title, 'Pack')
+  assert.deepEqual(pack.stickers, [
+    { index: 0, mime: 'image/webp', size: 100, emoji: '💤' },
+    { index: 1, mime: 'image/webp', size: 200, emoji: '🐟' },
+  ])
+})
+
+test('sending a sticker posts the document it selected', async () => {
+  const sent = []
+  const transport = transportWith({
+    getEntity: async () => group,
+    invoke: async request => {
+      if (request.className === 'messages.GetStickerSet') {
+        return { documents: [{ id: 11, accessHash: 22, fileReference: Buffer.alloc(0), attributes: [] }] }
+      }
+      sent.push(request)
+      return { id: 909 }
+    },
+  })
+  const result = await transport.sendSticker({ chatId: -1000000001001, shortName: 'Ann', index: 0 })
+  assert.equal(result.messageId, 909)
+  assert.equal(sent[0].className, 'messages.SendMedia')
+})
+
+test('sending a sticker index that the pack lacks fails loudly', async () => {
+  const transport = transportWith({
+    getEntity: async () => group,
+    invoke: async () => ({ documents: [] }),
+  })
+  await assert.rejects(
+    () => transport.sendSticker({ chatId: -1000000001001, shortName: 'Ann', index: 5 }),
+    error => error instanceof TransportError && error.code === 'not_found',
+  )
+})
+
+test('sticker bytes can be fetched before sending, with the emoji as a hint', async () => {
+  const bytes = Buffer.from('webp-bytes')
+  const transport = transportWith({
+    invoke: async () => ({ documents: [{ id: 1, mimeType: 'image/webp', attributes: [{ className: 'DocumentAttributeSticker', alt: '💤' }] }] }),
+    downloadMedia: async () => bytes,
+  })
+  const file = await transport.stickerFile({ shortName: 'Ann', index: 0 })
+  assert.equal(file.mime, 'image/webp')
+  assert.equal(file.emoji, '💤')
+  assert.equal(file.data.length, bytes.length)
+})
