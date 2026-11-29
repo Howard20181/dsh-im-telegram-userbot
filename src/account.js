@@ -67,6 +67,10 @@ export function registerAccount(bot) {
         copy: COPY,
         present: view => present(view),
       })
+      if (bot.config.debug === true) {
+        const display = present(source.snapshot())
+        bot.logger.info(`[telegram] card: ${display.phase}, buttons ${display.buttons.map(item => item.command.operation ?? item.command.kind).join(', ') || '(none)'}`)
+      }
     }
     remount = mount
     scope.effect(() => {
@@ -123,6 +127,9 @@ function createSource(bot, catalog, onCatalogChange) {
     })
   }
 
+  /** Whether a new account can be signed in from the loopback page. */
+  const supportsNewAccountLogin = () => bot.transport.supportsNewAccountLogin === true
+
   /** Read the transport's session status without touching the cart. */
   const readStatus = async () => {
     const status = await bot.transport.status()
@@ -140,6 +147,8 @@ function createSource(bot, catalog, onCatalogChange) {
     }
     publish({
       accounts,
+      // Present() decides the `登录新账号` button from the view, so the flag travels with it.
+      canSignInNewAccount: supportsNewAccountLogin(),
       me: status.me,
       error: status.error,
     })
@@ -218,8 +227,7 @@ function createSource(bot, catalog, onCatalogChange) {
     refresh,
     reload,
     accounts: () => state.accounts,
-    canLogin: () => state.canLogin,
-    canSignInNewAccount: () => typeof bot.transport.supportsNewAccountLogin === 'boolean' && bot.transport.supportsNewAccountLogin,
+    canSignInNewAccount: supportsNewAccountLogin,
     start: kind => {
       if (state.operation !== null) throw new Error('telegram: another account operation is running')
       if (!FIXED_KINDS.has(kind) && !kind.startsWith('switch:')) {
