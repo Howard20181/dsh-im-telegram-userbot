@@ -8,7 +8,8 @@ const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {
 /** A transport whose gramjs client is replaced by a scripted stub. */
 function transportWith(client, config = {}) {
   const transport = new GramjsTransport({ account: 'test', eventBuffer: 50, ...config }, { logger })
-  transport.client = client
+  // Every outbound call resolves the peer first; a stub only scripts what its test exercises.
+  transport.client = { getInputEntity: async () => group, ...client }
   return transport
 }
 
@@ -24,7 +25,9 @@ function message(overrides = {}) {
     id: 7,
     date: 1_700_000_000,
     peerId: { className: 'PeerChannel', channelId: 1001 },
+    fromId: { className: 'PeerUser', userId: 42 },
     senderId: { className: 'PeerUser', userId: 42 },
+    message: 'bold hi',
     text: 'bold hi',
     entities: [{ className: 'MessageEntityBold', offset: 0, length: 4 }],
     replyToMsgId: 6,
@@ -142,4 +145,147 @@ test('the gramjs event envelope is unwrapped into one inbound event', async () =
   assert.equal(page.events[0].type, 'message')
   assert.equal(page.events[0].message.id, 7)
   assert.equal(page.events[0].message.chat.id, -1000000001001)
+})
+
+test('a public chat carries the username a t.me link needs', async () => {
+  const transport = transportWith({
+    getEntity: async () => ({ className: 'Channel', id: 1001, title: 'Public', username: 'public_chat' }),
+  })
+  const described = await transport.describe(message())
+  assert.equal(described.chat.username, 'public_chat')
+})
+
+test('a big integer media size is reported as a number', async () => {
+  const transport = transportWith(client)
+  const described = await transport.describe(message({
+    text: '',
+    entities: [],
+    document: {},
+    file: { name: 'sticker.webp', mimeType: 'image/webp', size: { toJSNumber: () => 27336 } },
+  }))
+  assert.equal(described.media.size, 27336)
+})
+
+test('history longer than one platform page is collected in order', async () => {
+  const requests = []
+  const transport = transportWith({
+    getEntity: async () => group,
+    getMessages: async (entity, params) => {
+      requests.push(params)
+      // The platform answers at most `limit` rows, all strictly below `maxId`.
+      const start = params.maxId === undefined ? 250 : params.maxId - 1
+      return Array.from({ length: Math.min(params.limit, start) }, (_, index) => message({ id: start - index, entities: [] }))
+    },
+  })
+  const page = await transport.messages({ chatId: -1000000001001, limit: 250 })
+  assert.equal(page.messages.length, 250)
+  assert.deepEqual(requests.map(request => request.limit), [100, 100, 50])
+  assert.equal(page.messages[0].id, 1)
+  assert.equal(page.messages.at(-1).id, 250)
+})
+
+test('a backward page starts below the cursor it was given', async () => {
+  const requests = []
+  const transport = transportWith({
+    getEntity: async () => group,
+    getMessages: async (entity, params) => {
+      requests.push(params)
+      return [message({ id: params.maxId - 1, entities: [] })]
+    },
+  })
+  await transport.messages({ chatId: -1000000001001, limit: 1, beforeId: 500 })
+  assert.equal(requests[0].maxId, 500)
+})
+
+test('dialogs report unread counters and can be filtered to unread', async () => {
+  const transport = transportWith({
+    getDialogs: async () => [
+      { id: -1000000001001, title: 'Busy', entity: { className: 'Channel', username: 'busy' }, unreadCount: 42, unreadMentionsCount: 3, message: { id: 900 } },
+      { id: -1000000001002, title: 'Quiet', entity: { className: 'Channel' }, unreadCount: 0 },
+    ],
+  })
+  const all = await transport.dialogs({ limit: 10 })
+  assert.equal(all.chats.length, 2)
+  assert.deepEqual(all.chats[0], {
+    id: -1000000001001,
+    title: 'Busy',
+    kind: 'channel',
+    username: 'busy',
+    unread: 42,
+    unreadMentions: 3,
+    lastMessageId: 900,
+  })
+  const unread = await transport.dialogs({ unreadOnly: true })
+  assert.deepEqual(unread.chats.map(chat => chat.title), ['Busy'])
+})
+
+test('download returns media bytes with a name and mime', async () => {
+  const bytes = Buffer.from('sticker-bytes')
+  const transport = transportWith({
+    getEntity: async () => group,
+    getMessages: async () => [message({ media: {}, file: { name: 'sticker.webp', mimeType: 'image/webp' } })],
+    downloadMedia: async () => bytes,
+  })
+  const file = await transport.download({ chatId: -1000000001001, messageId: 7 })
+  assert.equal(file.mime, 'image/webp')
+  assert.equal(file.name, 'sticker.webp')
+  assert.equal(file.size, bytes.length)
+})
+
+test('download refuses a message without media', async () => {
+  const transport = transportWith({
+    getEntity: async () => group,
+    getMessages: async () => [message({ file: undefined, media: undefined })],
+  })
+  await assert.rejects(
+    () => transport.download({ chatId: -1000000001001, messageId: 7 }),
+    error => error instanceof TransportError && error.code === 'not_found',
+  )
+})
+
+test('a hidden poster is marked anonymous and keeps the rank it signed with', async () => {
+  const transport = transportWith(client)
+  const described = await transport.describe(message({ fromId: null, senderId: undefined, postAuthor: '主人' }))
+  assert.equal(described.sender.anonymous, true)
+  assert.equal(described.sender.rank, '主人')
+})
+
+test('an ordinary poster is not anonymous', async () => {
+  const transport = transportWith(client)
+  const described = await transport.describe(message())
+  assert.equal(described.sender.anonymous, undefined)
+  assert.equal(described.sender.rank, undefined)
+})
+
+test('the raw text wins over a rendered text that some responses leave empty', async () => {
+  const transport = transportWith(client)
+  const described = await transport.describe(message({ message: '@me hello', text: '' }))
+  assert.equal(described.text, '@me hello')
+})
+
+test('admins carry the rank that identifies a hidden poster', async () => {
+  const transport = transportWith({
+    getEntity: async () => group,
+    invoke: async () => ({
+      participants: [
+        { className: 'ChannelParticipantCreator', userId: 42, rank: '主人' },
+        { className: 'ChannelParticipantAdmin', userId: 43, rank: '' },
+      ],
+      users: [
+        { id: 42, firstName: 'Howard', lastName: 'Woo', username: 'HowardWoo' },
+        { id: 43, firstName: 'Hwr' },
+      ],
+    }),
+  })
+  const { admins } = await transport.admins({ chatId: -1000000001001 })
+  assert.deepEqual(admins[0], {
+    id: 42,
+    name: 'Howard Woo',
+    username: 'HowardWoo',
+    rank: '主人',
+    anonymous: false,
+    creator: true,
+  })
+  assert.equal(admins[1].rank, '')
+  assert.equal(admins[1].creator, false)
 })

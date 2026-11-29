@@ -80,6 +80,10 @@ function peerId(peer) {
 const TEXT_LIMIT = 4000
 /** Caption limit of one media message. */
 const CAPTION_LIMIT = 1000
+/** Messages one history request may ask the platform for. */
+const PAGE_LIMIT = 100
+/** Messages one `messages` call returns at most, across pages. */
+const MAX_HISTORY = 5000
 /** How long an uploaded buffer stays available for a retried send. */
 const UPLOAD_TTL_MS = 60 * 60 * 1000
 /** gramjs entity classes → the platform entity vocabulary the decoder reads. */
@@ -389,14 +393,22 @@ export class GramjsTransport {
         id: chatId,
         kind: chat?.className === 'User' ? 'user' : chat?.className === 'Channel' ? 'channel' : 'group',
         title: chat?.title ?? (chat ? [chat.firstName, chat.lastName].filter(Boolean).join(' ') : String(chatId)),
+        // A public channel's username is the identity a `t.me/<username>/<id>` link needs.
+        username: chat?.username ?? '',
       },
       sender: {
         id: num(sender?.id) ?? peerId(message.senderId) ?? chatId,
-        name: sender?.title ?? ([sender?.firstName, sender?.lastName].filter(Boolean).join(' ') || String(chatId)),
+        // An anonymous admin posts as the chat itself, so the chat title is the fallback name.
+        name: sender?.title ?? ([sender?.firstName, sender?.lastName].filter(Boolean).join(' ') || chat?.title || String(chatId)),
         username: sender?.username ?? '',
         isBot: Boolean(sender?.bot),
+        // Nothing in the update names the poster: Telegram hides it and the rank is not carried.
+        ...(message.fromId === undefined || message.fromId === null ? { anonymous: true } : {}),
+        // A hidden poster still signs with their rank here, which the admin list can resolve.
+        ...(typeof message.postAuthor === 'string' && message.postAuthor !== '' ? { rank: message.postAuthor } : {}),
       },
-      text: message.text ?? '',
+      // `message` is the raw text; `text` re-renders entities and is empty on some responses.
+      text: message.message ?? '',
       entities: (message.entities ?? []).map(entity => {
         const type = ENTITY_TYPES[entity.className]
         const item = { type, offset: entity.offset, length: entity.length }
@@ -436,8 +448,8 @@ export class GramjsTransport {
     else return null
     const media = { kind }
     for (const [key, value] of [
-      ['name', safe(file, 'name')], ['mime', safe(file, 'mimeType')], ['size', safe(file, 'size')],
-      ['width', safe(file, 'width')], ['height', safe(file, 'height')], ['duration', safe(file, 'duration')],
+      ['name', safe(file, 'name')], ['mime', safe(file, 'mimeType')], ['size', num(safe(file, 'size'))],
+      ['width', num(safe(file, 'width'))], ['height', num(safe(file, 'height'))], ['duration', num(safe(file, 'duration'))],
     ]) {
       if (value !== undefined && value !== null && value !== 0) media[key] = value
     }
@@ -555,19 +567,44 @@ export class GramjsTransport {
     return { deleted: deleted || body.messageIds.length }
   }
 
-  /** One page of history, oldest first when `afterId` is given. */
+  /**
+   * History in one direction, oldest first: `afterId` reads forward from a message,
+   * `beforeId` reads backward from one. A large `limit` is paged because the platform caps
+   * one request at 100 messages.
+   *
+   * @param {{ chatId: number, limit?: number, beforeId?: number, afterId?: number, fromSelf?: boolean }} query - window.
+   * @returns {Promise<{messages: object[], hasMore: boolean}>} described messages.
+   */
   async messages(query) {
     const entity = await this.#input(query.chatId)
-    const params = { limit: query.limit ?? 50 }
-    if (query.beforeId !== undefined) params.maxId = query.beforeId
-    if (query.afterId !== undefined) {
-      params.minId = query.afterId
-      params.reverse = true
+    const total = Math.min(query.limit ?? 50, MAX_HISTORY)
+    const collected = []
+    let before = query.beforeId
+    let after = query.afterId
+    while (collected.length < total) {
+      const limit = Math.min(PAGE_LIMIT, total - collected.length)
+      const params = { limit }
+      // `fromUser: 'me'` is how a reply imitates the account's own voice in this chat.
+      if (query.fromSelf === true) params.fromUser = 'me'
+      if (query.afterId !== undefined) {
+        params.minId = after
+        params.reverse = true
+      } else if (before !== undefined) {
+        params.maxId = before
+      }
+      const page = await this.#call(() => this.client.getMessages(entity, params))
+      const found = page.filter(Boolean)
+      if (found.length === 0) break
+      collected.push(...found)
+      if (query.afterId !== undefined) after = found[found.length - 1].id
+      else before = found[found.length - 1].id
+      if (found.length < limit) break
     }
-    const page = await this.#call(() => this.client.getMessages(entity, params))
-    const described = await Promise.all(page.filter(Boolean).map(message => this.describe(message)))
-    described.sort((left, right) => left.id - right.id)
-    return { messages: described, hasMore: described.length >= (query.limit ?? 50) }
+    const described = await Promise.all(collected.map(message => this.describe(message)))
+    const seen = new Set()
+    const unique = described.filter(message => (seen.has(message.id) ? false : (seen.add(message.id), true)))
+    unique.sort((left, right) => left.id - right.id)
+    return { messages: unique, hasMore: unique.length >= total }
   }
 
   /** One message, described like an event. */
@@ -595,6 +632,116 @@ export class GramjsTransport {
     const total = num(users.total) ?? members.length
     const nextOffset = (query.offset ?? 0) + members.length
     return { members, total, next: nextOffset < total ? nextOffset : null }
+  }
+
+  /**
+   * Admins of a supergroup with the rank each one set.
+   *
+   * A group that hides admins shows the rank instead of a name, so this is the only way to
+   * attribute those messages.
+   *
+   * @param {{ chatId: number }} query - the chat.
+   * @returns {Promise<{admins: object[]}>} one row per admin.
+   */
+  async admins(query) {
+    const entity = await this.#call(() => this.client.getEntity(query.chatId))
+    const result = await this.#call(() => this.client.invoke(new Api.channels.GetParticipants({
+      channel: entity,
+      filter: new Api.ChannelParticipantsAdmins(),
+      offset: 0,
+      limit: 200,
+      hash: 0,
+    })))
+    const users = new Map((result.users ?? []).map(user => [String(user.id), user]))
+    const admins = (result.participants ?? []).map((participant) => {
+      const user = users.get(String(participant.userId ?? ''))
+      return {
+        id: num(participant.userId),
+        name: [user?.firstName, user?.lastName].filter(Boolean).join(' ') || String(participant.userId ?? '-'),
+        username: user?.username ?? '',
+        rank: typeof participant.rank === 'string' ? participant.rank : '',
+        anonymous: participant.anonymous === true,
+        creator: participant.className === 'ChannelParticipantCreator',
+      }
+    })
+    return { admins }
+  }
+
+  /**
+   * Messages that mention this account, from the platform's own mention index.
+   *
+   * The index holds only unread mentions: reading the chat clears them.
+   *
+   * @param {{ chatId: number, limit?: number, beforeId?: number }} query - window.
+   * @returns {Promise<{messages: object[]}>} described mentions, oldest first.
+   */
+  async mentions(query) {
+    const entity = await this.#call(() => this.client.getEntity(query.chatId))
+    const result = await this.#call(() => this.client.invoke(new Api.messages.GetUnreadMentions({
+      peer: entity,
+      offsetId: query.beforeId ?? 0,
+      addOffset: 0,
+      limit: Math.min(query.limit ?? 50, PAGE_LIMIT),
+      maxId: 0,
+      minId: 0,
+    })))
+    const messages = (result.messages ?? []).filter(Boolean)
+    const described = await Promise.all(messages.map(message => this.describe(message)))
+    described.sort((left, right) => left.id - right.id)
+    return { messages: described }
+  }
+
+  /**
+   * The account's chats with their unread counters, the starting point of an unread summary.
+   *
+   * @param {{ limit?: number, unreadOnly?: boolean }} [query] - page size and the unread filter.
+   * @returns {Promise<{chats: object[]}>} one row per chat.
+   */
+  async dialogs(query = {}) {
+    const dialogs = await this.#call(() => this.client.getDialogs({ limit: query.limit ?? 50 }))
+    const chats = []
+    for (const dialog of dialogs) {
+      const entity = dialog.entity
+      if (entity === undefined || entity === null) continue
+      const unread = num(dialog.unreadCount) ?? 0
+      if (query.unreadOnly === true && unread === 0) continue
+      chats.push({
+        id: num(dialog.id),
+        title: dialog.title ?? entity.title ?? [entity.firstName, entity.lastName].filter(Boolean).join(' '),
+        kind: entity.className === 'User' ? 'user' : entity.className === 'Channel' ? 'channel' : 'group',
+        username: entity.username ?? '',
+        unread,
+        unreadMentions: num(dialog.unreadMentionsCount) ?? 0,
+        lastMessageId: num(dialog.message?.id),
+      })
+    }
+    return { chats }
+  }
+
+  /**
+   * Bytes of one message's media, for a caller that stores or inspects the file.
+   *
+   * @param {{ chatId: number, messageId: number }} query - the message holding the media.
+   * @returns {Promise<{data: Buffer, name: string, mime: string, size: number}>} the file.
+   */
+  async download(query) {
+    const entity = await this.#input(query.chatId)
+    const page = await this.client.getMessages(entity, { ids: [query.messageId] })
+    const message = page.find(Boolean)
+    if (message === undefined || message.media === undefined) {
+      throw new TransportError('not_found', `消息 ${query.messageId} 没有媒体`)
+    }
+    const data = await this.#call(() => this.client.downloadMedia(message, {}))
+    if (!Buffer.isBuffer(data) || data.length === 0) {
+      throw new TransportError('platform_error', `消息 ${query.messageId} 的媒体为空`)
+    }
+    const file = message.file ?? {}
+    return {
+      data,
+      name: safe(file, 'name') ?? `message-${query.messageId}`,
+      mime: safe(file, 'mimeType') ?? 'application/octet-stream',
+      size: data.length,
+    }
   }
 
   /** Stream one message's bytes as a web `Response`. */

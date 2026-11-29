@@ -42,6 +42,8 @@ Telegram ──MTProto──▶ gramjs（DSH 宿主进程内）──▶ Cordis 
 | `scripts/login.mjs` | 进程内登录并写会话字符串 |
 | `scripts/import-session.mjs` | 从现有 Telethon 会话导入（不用重新登录） |
 | `scripts/use-session.mjs` | 命令行切换账号（与卡片等价） |
+| `scripts/tg.mjs` | 读群/频道：未读数、历史、引用、提及、媒体落地 |
+| `skills/telegram-read/` | 上面这件事的工作流说明（装到 `~/.dsh/skills/`） |
 | `docs/design.md` | 形态、不变量、失败语义 |
 | `docs/contracts/` | 两侧契约的调研笔记 |
 
@@ -210,6 +212,53 @@ userbot 在群里能看到**所有**消息，而 `dsh-im` 只把「私聊」或�
 
 `chats` 用 Telegram 的带符号 chat id（超级群是 `-100…`）；`users` 用数字 user id。
 论坛群按 `group` 入库，话题 id 放 `thread`，回复会自动落回同一话题。
+
+## 读群与未读总结
+
+适配器只投递准入规则放行的消息；**读整个群**是另一条路径，走 `scripts/tg.mjs`：
+
+```powershell
+# 有哪些会话、各有多少未读
+node scripts\tg.mjs chats --unread --limit 30
+
+# 读某个群的未读窗口（按时间正序）
+node scripts\tg.mjs read --chat -1001408072877 --limit 200 --unread
+
+# 管理员与头衔（匿名发言靠头衔归因）
+node scripts\tg.mjs admins --chat -1001232474711
+
+# 单条，或把它引用的那条一并取回来
+node scripts\tg.mjs message --chat -1001408072877 --id 2971142
+
+# 把图片/表情包存到本地再看
+node scripts\tg.mjs media --chat -1001408072877 --id 2971127
+```
+
+输出每行一条消息，附带三类线索：
+
+| 标记 | 含义 |
+|---|---|
+| `{media:sticker image/webp 49KB}` | 媒体类型、MIME、大小；静态贴纸是 webp 可直接看，动画是 webm 需抽帧 |
+| `{reply-to:#2971108 "被引用的原文…"}` | 引用目标编号与原文；目标不在窗口内时单独取回，已删除则引号为空 |
+| `{mentions:@someone}` / `{mentions:用户名}` | `@` 文本提及与点击式提及 |
+
+发送者按身份归因：
+
+- 普通用户 → `名字 (@username) [头衔]`；
+- 隐藏了身份的管理员 → `匿名 = 某人 [头衔]`，由 `admins` 的头衔表反查；同一头衔多人时标注候选；
+- 头衔为空或查不到 → `匿名管理员`。
+
+每行末尾是 `t.me` 链接，官方客户端可直接跳转：公开群用 `t.me/<username>/<id>`，
+私有超级群用 `t.me/c/<内部频道 id>/<id>`。
+
+`--json` 输出结构化结果。单次最多读 1000 条，更早的历史用 `--before <本页最小 id>` 继续翻。
+
+配套技能 `skills/telegram-read/SKILL.md` 描述「找会话 → 读未读 → 归纳 → 贴链接」的流程，
+装到用户技能目录即可被 agent 自动加载：
+
+```powershell
+Copy-Item skills\telegram-read -Recurse -Force $env:USERPROFILE\.dsh\skills\
+```
 
 ## 运行与排错
 
