@@ -205,9 +205,14 @@ function createSource(bot, catalog, onCatalogChange) {
         return
       }
       if (answer.state === 'failed') {
-        await loginServer.stop()
+        // Keep the page reachable for a minute: closing it at once turns the browser's next
+        // poll into a bare "Failed to fetch" instead of the actual reason.
         publish({ error: answer.error })
         settle('login', 'failed', text(answer.error || '登录失败', answer.error || 'Login failed'))
+        const doomed = loginServer
+        setTimeout(() => {
+          if (loginServer === doomed && state.operation === null) void loginServer.stop()
+        }, 60_000)
         return
       }
       if (answer.error) publish({ error: answer.error })

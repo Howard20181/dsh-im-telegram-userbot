@@ -103,11 +103,19 @@ function render(next) {
   if (state === 'password_required') {
     qrSection.classList.add('hidden');
     phoneSection.classList.remove('hidden');
-    if (changed || form.dataset.state !== state) {
+    const attempts = String(next.attempts || 0);
+    if (changed || form.dataset.state !== state || form.dataset.attempts !== attempts) {
       form.dataset.state = state;
-      form.innerHTML = '<p class="hint">该账号启用了两步验证' + (next.hint ? '：' + next.hint : '') + '</p>'
+      form.dataset.attempts = attempts;
+      const tries = next.attempts > 0 ? '（第 ' + next.attempts + ' 次，共 ' + next.maxAttempts + ' 次）' : '';
+      form.innerHTML = '<p class="hint">该账号启用了两步验证' + (next.hint ? '：' + next.hint : '') + tries + '</p>'
         + field('两步验证密码', 'password', 'password') + '<button id="go">登录</button>';
-      document.getElementById('go').onclick = () => run(() => api('/v1/login/password', { password: document.getElementById('password').value }));
+      document.getElementById('go').onclick = () => {
+        const typed = document.getElementById('password').value;
+        // Clear the field so a retry starts empty; the value is captured before clearing.
+        document.getElementById('password').value = '';
+        return run(() => api('/v1/login/password', { password: typed }));
+      };
     }
   } else if (state === 'code_sent' || state === 'verifying') {
     qrSection.classList.add('hidden');
@@ -177,8 +185,13 @@ async function poll() {
     const next = await api('/v1/login');
     if (next.state !== state || next.error !== lastError || (next.qr && next.qr.expires !== qrExpires)) render(next);
   } catch (error) {
+    // A closed server means the attempt ended; say so instead of showing the fetch failure.
+    const ended = /Failed to fetch|NetworkError|load failed/i.test(error.message);
     statusBox.className = 'status error';
-    statusBox.textContent = error.message;
+    statusBox.textContent = ended
+      ? '登录会话已结束。回到 DSH 插件页的 Telegram 卡片重新点「登录新账号」。'
+      : error.message;
+    clearInterval(timer);
   }
 }
 
