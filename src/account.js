@@ -14,7 +14,6 @@
  */
 
 import { AccountCatalog } from './accounts.js'
-import { CredentialServer } from './credential-server.js'
 import { describeApiCredentials } from './credentials.js'
 import { LoginService } from './login-service.js'
 import { LoginServer } from './login-server.js'
@@ -33,7 +32,7 @@ const COPY = {
 }
 
 /** Operation ids that are not one account switch. */
-const FIXED_KINDS = new Set(['check', 'login', 'credentials'])
+const FIXED_KINDS = new Set(['check', 'login'])
 
 /** The operation kind for switching to one account. */
 const switchKind = name => `switch:${name}`
@@ -57,9 +56,6 @@ export function registerAccount(bot) {
     const mount = () => {
       dispose?.()
       const operations = [{ kind: 'check', notice: text('状态已刷新', 'Status refreshed') }]
-      // The page may only start a kind the registration declares, so credential editing needs its
-      // own entry even though the button only appears once a pair is configured.
-      operations.push({ kind: 'credentials', notice: text('API 凭据已保存', 'API credentials saved') })
       if (source.canSignInNewAccount()) operations.push({ kind: 'login', notice: text('新账号已登录', 'New account signed in') })
       for (const account of source.accounts()) {
         if (!account.active) operations.push({ kind: switchKind(account.name), notice: text(`已切换到 ${account.name}`, `Switched to ${account.name}`) })
@@ -114,8 +110,6 @@ function createSource(bot, catalog, onCatalogChange) {
   /** Started on the first `login` operation; it lives with the plugin, not the process. */
   let loginServer = null
   let loginService = null
-  /** Started on the first `credentials` operation, and reused while the plugin lives. */
-  let credentialServer = null
 
   const publish = next => {
     state = { ...state, ...next }
@@ -231,43 +225,6 @@ function createSource(bot, catalog, onCatalogChange) {
     }
   }
 
-  /**
-   * Collect `api_id` / `api_hash` on the loopback page and store them in the DSH credential store.
-   *
-   * The operation ends when the pair is saved (the transport then reconnects with it) or when the
-   * operator cancels or the page times out; closing the page without saving is not a failure.
-   *
-   * @param {string} id - the operation id the page reports.
-   * @returns {Promise<void>} resolves once the operation settles.
-   */
-  const editCredentials = async id => {
-    credentialServer ??= new CredentialServer(bot.ctx, bot.config, bot.logger)
-    let saved = false
-    credentialServer.onSaved = () => { saved = true }
-    const url = await credentialServer.start()
-    publish({ operation: { id, kind: 'credentials', phase: 'connecting', cancellable: true, authorizationUrl: url }, error: '' })
-    for (;;) {
-      await new Promise(resolve => setTimeout(resolve, 1000))
-      if (state.operation?.id !== id) return
-      if (saved) {
-        saved = false
-        await credentialServer.stop().catch(() => {})
-        // Reconnect now: the new pair applies to the next connection, not the next restart.
-        await bot.transport.reconnect?.().catch(() => {})
-        await reload().catch(() => null)
-        onCatalogChange()
-        publish({ error: '' })
-        settle('credentials', 'succeeded')
-        return
-      }
-      // The idle timer closed the page without a save.
-      if (credentialServer.url === null) {
-        settle('credentials', 'succeeded')
-        return
-      }
-    }
-  }
-
   return {
     snapshot: () => ({
       account: state,
@@ -312,25 +269,10 @@ function createSource(bot, catalog, onCatalogChange) {
         })
         return id
       }
-      if (kind === 'credentials') {
-        void editCredentials(id).catch(error => {
-          // The page only shows a generic failure, so the reason belongs in the adapter log.
-          bot.logger.warn(`[telegram] 凭据操作失败：${error?.message ?? error}`)
-          publish({ error: error?.message ?? String(error) })
-          settle('credentials', 'failed', text(error?.message ?? String(error), error?.message ?? String(error)))
-        })
-        return id
-      }
       throw new Error(`telegram: unknown page operation ${kind}`)
     },
     cancel: async id => {
       if (state.operation?.id !== id) return
-      const kind = state.operation.kind
-      if (kind === 'credentials') {
-        await credentialServer?.stop().catch(() => {})
-        settle('credentials', 'cancelled')
-        return
-      }
       await loginService?.reset().catch(() => {})
       await loginServer?.stop().catch(() => {})
       settle('login', 'cancelled')
@@ -353,25 +295,15 @@ export function present(view) {
   const buttons = []
   if (busy) {
     if (operation.authorizationUrl !== undefined) {
-      const label = operation.kind === 'credentials'
-        ? text('打开 API 凭据页', 'Open credential page')
-        : text('打开登录新账号页', 'Open new-account page')
-      buttons.push({ label, command: { kind: 'open' }, variant: 'primary' })
+      buttons.push({ label: text('打开登录新账号页', 'Open new-account page'), command: { kind: 'open' }, variant: 'primary' })
     }
     if (operation.cancellable) buttons.push({ label: text('取消', 'Cancel'), command: { kind: 'cancel' } })
   } else {
-    if (!apiConfigured) {
-      buttons.push({
-        label: text('设置 API 凭据', 'Set API credentials'),
-        command: { kind: 'start', operation: 'credentials' },
-        variant: 'primary',
-      })
-    }
     if (account.canSignInNewAccount) {
       buttons.push({
         label: text('登录新账号', 'Sign in another account'),
         command: { kind: 'start', operation: 'login' },
-        variant: others.length === 0 && !connected && apiConfigured ? 'primary' : undefined,
+        variant: others.length === 0 && !connected ? 'primary' : undefined,
       })
     }
     for (const candidate of others) {
@@ -382,8 +314,6 @@ export function present(view) {
       })
     }
     buttons.push({ label: text('检查', 'Check'), command: { kind: 'start', operation: 'check' } })
-    // Configured credentials still need a way back in: rotating a leaked pair must not need a config edit.
-    buttons.push({ label: text('修改 API 凭据', 'Edit API credentials'), command: { kind: 'start', operation: 'credentials' } })
   }
   const phase = busy
     ? (operation.kind === 'check' ? 'checking' : 'connecting')
@@ -394,14 +324,12 @@ export function present(view) {
       ? text(`正在切换到 ${operation.kind.slice('switch:'.length)}`, `Switching to ${operation.kind.slice('switch:'.length)}`)
       : operation.kind === 'login'
         ? text('等待在浏览器里登录新账号', 'Waiting for the new account in the browser')
-        : operation.kind === 'credentials'
-          ? text('等待在浏览器里填写 api_id / api_hash', 'Waiting for api_id / api_hash in the browser')
-          : text('检查中', 'Checking'))
+        : text('检查中', 'Checking'))
     : connected ? text(`已连接 ${who}`, `Connected as ${who}`) : text('未登录', 'Not signed in')
   const notes = []
   if (connected && account.me.username) notes.push({ text: text(`@${account.me.username}`, `@${account.me.username}`) })
   if (!apiConfigured) {
-    notes.push({ text: text('API 凭据未配置：在 my.telegram.org 取 api_id / api_hash 后填入', 'API credentials missing: copy api_id / api_hash from my.telegram.org') })
+    notes.push({ text: text('API 凭据未配置：在本插件页的行上点「配置」填入 api_id / api_hash', 'API credentials missing: open Configure on this bundle\'s row and enter api_id / api_hash') })
   }
   const active = (account.accounts ?? []).find(candidate => candidate.active)
   if (active !== undefined) {

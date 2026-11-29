@@ -79,7 +79,7 @@ test('the card offers a switch button for every other prepared account', async (
   })
   try {
     await until(() => card.registration.source.accounts().length === 2)
-    assert.deepEqual(card.registration.operations.map(operation => operation.kind), ['check', 'credentials', 'switch:work'])
+    assert.deepEqual(card.registration.operations.map(operation => operation.kind), ['check', 'switch:work'])
     const display = present(card.registration.source.snapshot())
     assert.equal(display.phase, 'connected')
     assert.ok(display.buttons.some(button => button.command.operation === 'switch:work'))

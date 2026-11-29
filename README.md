@@ -111,18 +111,20 @@ dsh plugin --profile <profile> add .\dsh-im-telegram-userbot-<version>.tgz
 `api_id` / `api_hash` 存在 **DSH 凭据管理**里（`$DSH_HOME/.credentials.yaml` 的 `refs:`，与模型
 API Key 同一套机制），不进 profile、不进仓库、也不进 dotenv。
 
-设置方式：**插件页 → 本插件 → 卡片上的「设置 API 凭据」**，浏览器打开一个只监听
-`127.0.0.1` 的页面，填入两项后点保存。页面从不回显已保存的值，只显示「已配置 / 来源」。
+设置方式：**插件页 → Installed → 本 bundle 页 → `im-telegram` 那一行末尾的「配置」**。
+表单就在插件页里（本包带一个浏览器端 bundle，注册进 `plugins.row.config` 槽），填两项后保存，
+值直接写进 DSH 凭据存储，从不回显已保存的内容。
 
 | 来源 | 何时生效 | 说明 |
 |---|---|---|
-| DSH 凭据存储 | 插件页保存后，下次连接 | 推荐；`api_id` / `api_hash` 两个 ref |
+| DSH 凭据存储 | 保存后立即重连 | 推荐；`api_id` / `api_hash` 两个 ref |
 | `im-telegram` 行配置 `apiId` / `apiHash` | 重启 profile | 显式钉住的运维覆盖 |
 | 环境变量 `TG_API_ID` / `TG_API_HASH` | 启动时 | CI、一次性组合 |
-| `state/telegram.env` | 启动时 | **旧安装的兼容路径**；页面提供「从 state/telegram.env 迁移」一键搬过来 |
+| `state/telegram.env` | 启动时 | **旧安装的兼容路径**，值可照抄进上面的表单后删除 |
 
-值在**每次连接前重新解析**，所以换凭据不需要重启插件。命令行脚本（`tg.mjs`、`login.mjs`）按
-DSH 凭据存储 → `DSH_TG_API_ID` / `DSH_TG_API_HASH` → 旧 dotenv 的顺序读同一份值。
+值在**每次连接前重新解析**，且宿主监听 `credentials/reference-updated`，所以保存本身就会触发重连。
+命令行脚本（`tg.mjs`、`login.mjs`）按 DSH 凭据存储 → `DSH_TG_API_ID` / `DSH_TG_API_HASH` → 旧 dotenv
+的顺序读同一份值。
 
 
 ### 切换账号

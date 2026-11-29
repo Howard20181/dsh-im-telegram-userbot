@@ -207,23 +207,6 @@ export function parseCredentialRefs(text) {
 }
 
 /**
- * Copy the legacy dotenv pair into the harness credential store.
- *
- * Exists so an installation that predates the credential store can move in one click instead of
- * retyping values it already has on disk.
- *
- * @param {object} ctx - plugin context providing `credentials`.
- * @param {string} projectDir - directory whose `state/telegram.env` is read.
- * @returns {Promise<{migrated: boolean}>} whether a pair was found and stored.
- */
-export async function migrateLegacyDotenv(ctx, projectDir) {
-  const legacy = readLegacyDotenv(projectDir)
-  if (!isApiId(legacy.apiId) || !isApiHash(legacy.apiHash)) return { migrated: false }
-  await storeApiCredentials(ctx, { apiId: legacy.apiId, apiHash: legacy.apiHash })
-  return { migrated: true }
-}
-
-/**
  * Resolve credentials for a command-line script, which runs outside the harness and has no
  * context: the DSH credential store first, then the environment, then the legacy dotenv.
  *
