@@ -31,8 +31,16 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 | `message --chat <id> --id ID [--json]` | 单条消息 |
 | `admins --chat <id> [--json]` | 管理员列表与各自头衔 |
 | `media --chat <id> --id ID [--out PATH] [--json]` | 把该条消息的媒体存到本地 |
-| `send --chat <id> (--text "…" \| --text-file PATH) [--send]` | 发到会话；不带 `--send` 只回显 |
-| `reply --chat <id> --id ID (--text "…" \| --text-file PATH) [--send]` | 回复某条消息；不带 `--send` 只回显 |
+| `send --chat <id> (--text "…" \| --text-file PATH \| --file PATH) [--kind photo\|animation\|sticker\|document] [--send]` | 发文字或文件；不带 `--send` 只回显 |
+| `reply --chat <id> --id ID (--text "…" \| --text-file PATH \| --file PATH) [--send]` | 回复某条消息 |
+| `edit --chat <id> --id ID (--text "…" \| --text-file PATH) [--send]` | 改自己发过的消息（编号不变，显示「已编辑」） |
+| `delete --chat <id> (--id ID \| --ids 1,2) [--send]` | 删除消息（对所有人撤销） |
+| `stickers [--set <shortName>] [--json]` | 列账户装的贴纸包；带 `--set` 列包内贴纸与 emoji 提示 |
+| `gifs [--json]` | 列账户收藏/自动保存的动图 |
+| `sticker-file --set <shortName> [--index N] [--out PATH]` | 下载包内贴纸，发之前先看清楚 |
+| `gif-file [--index N] [--out PATH]` | 下载收藏动图 |
+| `send-sticker --chat <id> --set <shortName> [--index N] [--send]` | 直接发贴纸（保持贴纸形态） |
+| `send-gif --chat <id> [--index N] [--send]` | 直接发动图 |
 
 `--chat` 接受带符号的会话 id（超级群是 `-100…`）或公开群/频道的 `@username`。
 `--limit` 默认 100，单次最多 5000；超出的部分用 `--before` 继续往回翻。
@@ -156,6 +164,37 @@ node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs reply --chat -100… --i
 这个标记只在本地，群里看不到——用户靠它区分「我回的」和「AI 代回的」，**不要据它推断别人的态度**。
 
 一次代回只发一条消息；需要补充就再确认一次，不要连续刷屏。
+
+### 发错了怎么补救
+
+- **改**：`edit --chat … --id N --text-file fixed.txt --send`。编号不变，群里显示「已编辑」。
+  只能改自己发的；改完把新内容告诉用户，别假装什么都没发生。
+- **删**：`delete --chat … --id N --send`，对所有人撤销。台账里的记录会一并清掉。
+- 已经被人看到并回复的错误：先改或删，再按「大事」处理——向用户说明影响，由他决定要不要补一句解释。
+
+### 发表情包和动图
+
+用账户里已有的贴纸包和收藏动图，不要上传本地文件：
+
+```powershell
+# 有哪些包
+node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs stickers
+
+# 包里有哪几个（带 emoji 提示）
+node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs stickers --set AmashiroNatsukiEars_NoWord
+
+# 发之前先看清楚：emoji 只是提示，可能和实际画面不符
+node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs sticker-file --set AmashiroNatsukiEars_NoWord --index 1
+# 然后用 read_image 打开上一步的路径
+
+# 确认过再发
+node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs send-sticker --chat -100… --set AmashiroNatsukiEars_NoWord --index 1 --send
+```
+
+- **必须先把图看清楚再发**：贴纸包的 emoji 是上传者随手标的，标 `💤` 的也可能是别的画面。`sticker-file` 落地 + `read_image` 是唯一可靠的办法；动画贴纸（webm）按下面的抽帧法看几帧。
+- 动图用 `gifs` 列出、`gif-file` 看清楚、`send-gif` 发出。
+- 发贴纸/动图不带文字；要配一句话就再发一条文字，或者用 `reply` 配文。
+- 收藏列表为空的账户就是没存过 GIF，不要假装有。
 
 ## 链接格式
 
