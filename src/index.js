@@ -4,7 +4,7 @@
  *
  * The Cordis plugin is a `Bot`-derived class, exactly like the shipped Lark and QQ adapters:
  * the IM core owns the send pipeline (mode selection, render, prepare, serialize) and this
- * class implements the platform hooks. Inbound events are pulled from the Python daemon,
+ * class implements the platform hooks. Inbound events are pulled from the transport,
  * decoded into `Session` envelopes and handed to `bot.receive`, which stores them through
  * `satori/receive` before the next event is read.
  *
@@ -27,13 +27,13 @@ import { FileLogger } from './log.js'
 export { Config } from './config.js'
 export { createTextMode } from './mode.js'
 export { present, registerAccount } from './account.js'
-export { GramjsTransport, DaemonTransport, TransportError, createTransport } from './transport/index.js'
+export { GramjsTransport, TransportError, createTransport } from './transport/index.js'
 export { chatRef, contentOf, inboundMessage, messageIdOf, splitMessageId } from './decode.js'
 
-/** Package root, which holds `daemon/`; a deployment may override it through the row config. */
+/** Package root, which holds `state/` and `logs/`; the row config may override it. */
 const PACKAGE_DIR = join(dirname(fileURLToPath(import.meta.url)), '..')
 
-/** Upload tokens stay valid in the daemon for an hour; the core caches one for this long. */
+/** Upload tokens stay valid in the transport for an hour; the core caches one for this long. */
 const UPLOAD_CACHE_MS = 5 * 60_000
 
 /**
@@ -80,7 +80,7 @@ export class TelegramBot extends Adapter {
   /** Username of the authorized account, used to recognise a `@mention` of itself. */
   selfUsername = ''
 
-  /** The MTProto transport (`gramjs` in-process, or the Python `daemon` over HTTP). */
+  /** The MTProto transport: gramjs, running inside this process. */
   transport
 
   _modes
@@ -124,7 +124,7 @@ export class TelegramBot extends Adapter {
       // Stream, do not buffer: the core bounds the body and cancels it on its own deadline.
       return new Response(upstream.body, { status: 200, headers })
     })
-    // The Plugins page account: status, a sign-in button and the daemon's authorization page.
+    // The Plugins page account: status, sign-in and account switching.
     registerAccount(this)
   }
 
@@ -146,7 +146,7 @@ export class TelegramBot extends Adapter {
   // -- lifecycle ------------------------------------------------------------------------------------------
 
   /**
-   * Start the daemon, then adopt the account identity and consume updates.
+   * Start the transport, then adopt the account identity and consume updates.
    *
    * An unauthorized session is not a failure: the bot stays offline and keeps checking, so the
    * account can be authorized from DSH (the Plugins page card) or with `scripts/login.py` while
@@ -247,7 +247,7 @@ export class TelegramBot extends Adapter {
       }
       await this.receive(this.session({ type: 'message', id: message.id, timestamp: message.time, message }))
     } catch (error) {
-      // One refused event must not stop the stream; the daemon cursor already moved past it.
+      // One refused event must not stop the stream; the cursor has already moved past it.
       this.logger.warn(`[telegram] inbound ${event?.message?.id ?? '?'} was refused by intake: ${error?.message ?? error}`)
     }
   }
@@ -255,7 +255,7 @@ export class TelegramBot extends Adapter {
   // -- adapter hooks --------------------------------------------------------------------------------------
 
   /**
-   * Stage resource bytes in the daemon and return the token a later `send` names.
+   * Stage resource bytes in the transport and return the token a later `send` names.
    *
    * @param {import('@deepseek-ai/cordis-plugin-im-core').ResourceRef} ref - resource reference.
    * @param {string} scope - chat scope (`resourceScope`).
@@ -276,7 +276,7 @@ export class TelegramBot extends Adapter {
   }
 
   /**
-   * Publish one serialized part through the daemon.
+   * Publish one serialized part through the transport.
    *
    * @param {object} payload - `{ html, text }` or `{ html, text, mediaToken, mediaKind }`.
    * @param {import('@deepseek-ai/cordis-plugin-im-core').Target} target - target chat.
@@ -377,8 +377,7 @@ export class TelegramBot extends Adapter {
    */
   classify(error) {
     if (PlatformError.is(error)) return error
-    // Both transports raise a coded error: `TransportError` in process, `DaemonError` over HTTP.
-    if (error instanceof TransportError || error?.name === 'DaemonError') {
+    if (error instanceof TransportError) {
       const init = {
         code: error.code,
         published: error.sent ? 'unknown' : 'no',
@@ -395,7 +394,6 @@ export class TelegramBot extends Adapter {
         case 'too_large':
           return new PlatformError('invalid', error.message, init)
         case 'unavailable':
-        case 'daemon_exit':
           return new PlatformError('retryable', error.message, init)
         case 'network':
         case 'timeout':

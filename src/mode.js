@@ -1,7 +1,7 @@
 /**
  * The adapter's single `text` mode: Telegram messages rendered as HTML.
  *
- * Handlers are pure and return a `{ html, text }` pair: the HTML is what the daemon sends
+ * Handlers are pure and return a `{ html, text }` pair: the HTML is what the transport sends
  * with `parse_mode: 'html'`, the plain text is the fallback a rejected parse falls back to
  * (Telegram's HTML dialect is strict, and a message that shows raw tags is worse than one
  * that lost its bold). Every pair is tag-balanced by construction, so `assemble` may only
@@ -9,7 +9,7 @@
  * text and split on whitespace.
  *
  * Media handlers hand a `ResourceRef` to the pipeline (`ctx.resource`), which `upload`
- * resolves into a daemon upload token; nothing here performs I/O.
+ * resolves into a transport upload token; nothing here performs I/O.
  *
  * @module dsh-im-telegram-userbot/mode
  */
@@ -211,7 +211,7 @@ function splitPlain(text) {
 }
 
 /**
- * Turn one draft into the daemon's request body.
+ * Turn one draft into the transport's request body.
  *
  * @param {{ prepared: { draft: object, resolved: Map } }} prepared - draft plus resolved resources.
  * @returns {object} `{html, text}` or `{html, text, mediaToken, mediaKind}`.

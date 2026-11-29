@@ -2,18 +2,16 @@
  * Adapter smoke test against the real Telegram account.
  *
  * Boots a bare Cordis context with the Satori core and this adapter (no dsh-im, no loader),
- * waits for the session, then exercises the whole core pipeline against the real daemon:
+ * waits for the session, then exercises the whole core pipeline against the real account:
  * a formatted text message, an inline-`data:` image, a quoted reply, and deletion.
  *
- * Not part of `npm test`: it needs the authorized session, the interpreter with Telethon and
- * a chat the account may post to.
+ * Not part of `npm test`: it needs an authorized session and a chat the account may post to.
  *
  * Usage:
  *   node scripts/smoke-adapter.mjs [--chat -1001234567890] [--keep]
  *
- * Environment: `DSH_TG_TRANSPORT` (`gramjs` by default, `daemon` for the Python transport),
- * `DSH_TG_API_ID`, `DSH_TG_API_HASH` (or `DSH_TG_ENV_FILE` pointing at a dotenv file holding
- * `TG_API_ID` / `TG_API_HASH`), and for the daemon transport `DSH_TG_SESSION` / `DSH_TG_PYTHON`.
+ * Environment: `DSH_TG_API_ID`, `DSH_TG_API_HASH` (or `DSH_TG_ENV_FILE` pointing at a dotenv
+ * file holding `TG_API_ID` / `TG_API_HASH`).
  */
 
 import assert from 'node:assert/strict'
@@ -67,19 +65,15 @@ const dotenv = process.env.DSH_TG_ENV_FILE === undefined
   ? {}
   : await readDotenv(process.env.DSH_TG_ENV_FILE)
 const config = {
-  transport: process.env.DSH_TG_TRANSPORT ?? 'gramjs',
   account: process.env.DSH_TG_ACCOUNT ?? 'default',
   sessionStringFile: join(ROOT, 'state', 'session.txt'),
-  sessionFile: process.env.DSH_TG_SESSION,
   apiId: Number(process.env.DSH_TG_API_ID ?? dotenv.TG_API_ID),
   apiHash: process.env.DSH_TG_API_HASH ?? dotenv.TG_API_HASH,
-  python: process.env.DSH_TG_PYTHON ?? join(ROOT, '.venv', 'Scripts', 'python.exe'),
-  logFile: join(ROOT, 'logs', 'smoke-daemon.log'),
+  logFile: join(ROOT, 'logs', 'smoke-adapter.log'),
   pollTimeoutMs: 5000,
   debug: true,
 }
 assert.ok(Number.isFinite(config.apiId), 'DSH_TG_API_ID is required')
-assert.ok(config.transport !== 'daemon' || config.sessionFile !== undefined, 'DSH_TG_SESSION is required for the daemon transport')
 
 const ctx = new Context()
 const created = []

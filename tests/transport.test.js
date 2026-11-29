@@ -37,7 +37,7 @@ const client = {
   getEntity: async peer => (peer?.channelId === 1001 || peer?.userId === 42 ? (peer.channelId ? group : user) : null),
 }
 
-test('describe produces the daemon message shape', async () => {
+test('describe produces the platform message shape', async () => {
   const described = await transportWith(client).describe(message())
   assert.equal(described.id, 7)
   assert.equal(described.chat.id, -1000000001001)

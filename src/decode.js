@@ -1,5 +1,5 @@
 /**
- * Translate the daemon's platform-faithful JSON into the Satori `InboundMessage` the IM core
+ * Translate the transport's platform-faithful JSON into the Satori `InboundMessage` the IM core
  * and `@deepseek-ai/dsh-im` consume.
  *
  * Two decisions shape this module:
@@ -53,7 +53,7 @@ export function splitMessageId(id) {
  * Build the element tree of one message body: text runs wrapped by their entities, then one
  * block per media element.
  *
- * @param {object} described - daemon message JSON.
+ * @param {object} described - described platform message.
  * @param {object} env - `{ chatId, selfId, bot }`.
  * @returns {import('@deepseek-ai/cordis-plugin-im-core').Element<'message'>}
  */
@@ -155,7 +155,7 @@ function mediaElement(described, env) {
 /**
  * Everything the core stores about one inbound message.
  *
- * @param {object} described - daemon message JSON.
+ * @param {object} described - described platform message.
  * @param {{ selfId: string, selfUsername: string, bot: object }} env
  * @returns {import('@deepseek-ai/cordis-plugin-im-core').InboundMessage}
  */

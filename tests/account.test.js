@@ -48,13 +48,6 @@ test('a running sign-in offers the new-account page and a cancel', () => {
   assert.deepEqual(display.buttons.map(button => button.command.kind), ['open', 'cancel'])
 })
 
-test('the sign-in button appears only where the transport offers a sign-in page', () => {
-  const withPage = present({ account: account(null, { canLogin: true }) })
-  assert.deepEqual(withPage.buttons.map(button => button.command.operation), ['connect', 'check'])
-  const withoutPage = present({ account: account(null, { canLogin: false }) })
-  assert.deepEqual(withoutPage.buttons.map(button => button.command.operation), ['check'])
-})
-
 test('a running switch shows what it is switching to and no buttons', () => {
   const display = present({
     account: account(null),
@@ -65,16 +58,12 @@ test('a running switch shows what it is switching to and no buttons', () => {
   assert.deepEqual(display.buttons, [])
 })
 
-test('a running login offers the authorization page and a cancel', () => {
+test('a running switch offers no authorization page', () => {
   const display = present({
-    account: account(null, { canLogin: true }),
-    operation: {
-      id: 'op-2', kind: 'connect', phase: 'connecting', cancellable: true,
-      authorizationUrl: 'http://127.0.0.1:1/login?token=t',
-    },
+    account: account(null, { canSignInNewAccount: true }),
+    operation: { id: 'op-2', kind: 'switch:work', phase: 'connecting', cancellable: false },
   })
-  assert.equal(display.phase, 'connecting')
-  assert.deepEqual(display.buttons.map(button => button.command.kind), ['open', 'cancel'])
+  assert.deepEqual(display.buttons, [])
 })
 
 test('an error is reported as the section failure', () => {
