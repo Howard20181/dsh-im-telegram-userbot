@@ -312,19 +312,28 @@ try {
     const labels = new Map(page.messages.map(message => [message.id, authorOf(message, byRank, rankOfUser)]))
     const ledger = await readLedger()
     const byAgent = message => ledger.replies[`${chatId}:${message.id}`] !== undefined
-    if (json) {
-      console.log(JSON.stringify({
-        chat: page.messages[0]?.chat ?? { id: chatId },
-        count: page.messages.length,
-        hasMore: page.hasMore,
-        messages: page.messages.map(message => ({
-          ...message,
-          author: labels.get(message.id),
-          agentReply: byAgent(message),
-          link: messageLink(message.chat, message.id),
-          quoted: message.replyToId === undefined ? undefined : quotes.get(message.replyToId),
-        })),
-      }, null, 2))
+    const payload = {
+      chat: page.messages[0]?.chat ?? { id: chatId },
+      count: page.messages.length,
+      hasMore: page.hasMore,
+      messages: page.messages.map(message => ({
+        ...message,
+        author: labels.get(message.id),
+        agentReply: byAgent(message),
+        link: messageLink(message.chat, message.id),
+        quoted: message.replyToId === undefined ? undefined : quotes.get(message.replyToId),
+      })),
+    }
+    const outPath = flag('out', undefined)
+    if (outPath !== undefined && outPath !== true) {
+      // One connection for the whole batch: several concurrent clients trip FloodWait.
+      const target = resolve(String(outPath))
+      await mkdir(dirname(target), { recursive: true })
+      await writeFile(target, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
+      const first = page.messages[0]
+      console.log(`${target} messages=${payload.count} hasMore=${payload.hasMore}${first === undefined ? '' : ` chat=${first.chat.title} (${first.chat.id})`}`)
+    } else if (json) {
+      console.log(JSON.stringify(payload, null, 2))
     } else {
       const first = page.messages[0]
       if (first === undefined) {
