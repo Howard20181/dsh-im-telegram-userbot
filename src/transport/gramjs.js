@@ -831,6 +831,119 @@ export class GramjsTransport {
   }
 
   /**
+   * Who reacts to the most messages, and how fast after they are posted.
+   *
+   * One account reacting to a large share of a chat's messages within seconds of each post is
+   * the signature of an auto-reaction client; `date` on each reaction is what makes the lag
+   * measurable.
+   *
+   * @param {{ chatId: number, limit?: number }} query - how much history to scan.
+   * @returns {Promise<{scanned: number, withReactions: number, reactors: object[]}>} the report.
+   */
+  async reactionReport(query) {
+    const entity = await this.#input(query.chatId)
+    const total = Math.min(query.limit ?? 500, MAX_HISTORY)
+    const posts = []
+    let cursor = 0
+    while (posts.length < total) {
+      const page = await this.#call(() => this.client.invoke(new Api.messages.GetHistory({
+        peer: entity, offsetId: cursor, offsetDate: 0, addOffset: 0,
+        limit: Math.min(PAGE_LIMIT, total - posts.length), maxId: 0, minId: 0, hash: 0,
+      })))
+      const messages = (page.messages ?? []).filter(message => message.className === 'Message')
+      if (messages.length === 0) break
+      posts.push(...messages)
+      cursor = messages[messages.length - 1].id
+    }
+
+    const byUser = new Map()
+    let withReactions = 0
+    for (const post of posts) {
+      if ((post.reactions?.results ?? []).length === 0) continue
+      withReactions += 1
+      let listed
+      try {
+        listed = await this.#call(() => this.client.invoke(new Api.messages.GetMessageReactionsList({
+          peer: entity, id: post.id, limit: 100,
+        })))
+      } catch {
+        continue
+      }
+      for (const item of listed.reactions ?? []) {
+        const userId = num(item.peerId?.userId)
+        if (userId === undefined) continue
+        const entry = byUser.get(userId) ?? { userId, count: 0, lags: [] }
+        entry.count += 1
+        const lag = num(item.date) === undefined ? undefined : num(item.date) - num(post.date)
+        if (lag !== undefined && lag >= 0) entry.lags.push(lag)
+        byUser.set(userId, entry)
+      }
+    }
+
+    const reactors = []
+    for (const entry of byUser.values()) {
+      const sorted = [...entry.lags].sort((left, right) => left - right)
+      const medianLag = sorted.length === 0 ? undefined : sorted[Math.floor(sorted.length / 2)]
+      let name = ''
+      let username = ''
+      try {
+        const user = await this.#call(() => this.client.getEntity(entry.userId))
+        name = user?.title ?? [user?.firstName, user?.lastName].filter(Boolean).join(' ')
+        username = user?.username ?? ''
+      } catch {
+        name = String(entry.userId)
+      }
+      const share = withReactions === 0 ? 0 : entry.count / withReactions
+      reactors.push({
+        userId: entry.userId,
+        name,
+        username,
+        count: entry.count,
+        share: Number(share.toFixed(3)),
+        medianLagSeconds: medianLag,
+        // Coarse on purpose: a bot reacts to most posts almost instantly, a reader does not.
+        suspectedBot: share >= 0.6 && medianLag !== undefined && medianLag <= 60,
+      })
+    }
+    reactors.sort((left, right) => right.count - left.count)
+    return { scanned: posts.length, withReactions, reactors }
+  }
+
+  /**
+   * The reactions on one message.
+   *
+   * @param {{ chatId: number, messageId: number }} query - which message.
+   * @returns {Promise<{counts: object[], reactors: object[]}>} the reactions.
+   */
+  async reactions(query) {
+    const entity = await this.#input(query.chatId)
+    const found = await this.#call(() => this.client.getMessages(entity, { ids: [query.messageId] }))
+    const message = (found ?? [])[0]
+    if (message === undefined || message === null) {
+      throw new TransportError('not_found', `消息 ${query.messageId} 不存在`)
+    }
+    const counts = (message.reactions?.results ?? []).map(result => ({
+      emoji: result.reaction?.emoticon ?? '',
+      documentId: num(result.reaction?.documentId),
+      count: num(result.count) ?? 0,
+    }))
+    let reactors = []
+    try {
+      const listed = await this.#call(() => this.client.invoke(new Api.messages.GetMessageReactionsList({
+        peer: entity, id: query.messageId, limit: 100,
+      })))
+      reactors = (listed.reactions ?? []).map(item => ({
+        userId: num(item.peerId?.userId),
+        emoji: item.reaction?.emoticon ?? '',
+        lagSeconds: num(item.date) === undefined ? undefined : num(item.date) - num(message.date),
+      }))
+    } catch {
+      // A message can accept reactions while answering no peer list; the counts still stand.
+    }
+    return { counts, reactors }
+  }
+
+  /**
    * Rewrite one of this account's messages.
    *
    * @param {{ chatId: number, messageId: number, html?: string, text?: string }} body - new content.

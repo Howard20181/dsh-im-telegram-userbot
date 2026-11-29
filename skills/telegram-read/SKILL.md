@@ -45,6 +45,8 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 | `rights --chat <id> [--json]` | 本账号在这个群的权限位与角色 |
 | `ban --chat <id> --user <id\|@user> [--mode mute\|kick\|release] [--until 秒] [--send]` | 禁言 / 踢出 / 解除 |
 | `pin --chat <id> --id ID [--unpin] [--silent] [--send]` | 置顶 / 取消置顶 |
+| `reactors --chat <id> [--limit N] [--json]` | 谁在给消息点表情，附带中位响应延迟；`⚠ 疑似自动点赞` 是判定结果 |
+| `reactions --chat <id> --id ID [--json]` | 单条消息的表情回应与每个回应者的延迟 |
 
 `--chat` 接受带符号的会话 id（超级群是 `-100…`）或公开群/频道的 `@username`。
 `--limit` 默认 100，单次最多 5000；超出的部分用 `--before` 继续往回翻。
@@ -251,6 +253,20 @@ node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs send-sticker --chat -100
 - 动图用 `gifs` 列出、`gif-file` 看清楚、`send-gif` 发出。
 - 发贴纸/动图不带文字；要配一句话就再发一条文字，或者用 `reply` 配文。
 - 收藏列表为空的账户就是没存过 GIF，不要假装有。
+
+### 自动点赞 / 表态机器人
+
+表情回应能读到**谁、什么表情、在消息发出后多少秒点的**。这是判定「自动点赞机器人」的依据：
+一个账号给某个群绝大多数消息都点、且几乎每条都在一分钟内点完，那就不是人在看。
+
+```powershell
+node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs reactors --chat -100… --limit 500
+```
+
+两项同时成立才标 `⚠ 疑似自动点赞`：**覆盖率 ≥ 60%** 且 **中位延迟 ≤ 60 秒**。只看覆盖率会误伤——
+实测某群最高的一位覆盖 54%，但中位延迟 49 分钟，是正常在读的人。
+
+单条消息看是谁点的：`reactions --chat -100… --id <消息id>`。
 
 ## 群管
 

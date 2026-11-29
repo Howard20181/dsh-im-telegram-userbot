@@ -935,6 +935,39 @@ try {
       console.log(profile)
       console.log(`已写入 ${target}（样本 ${samples.length} 条，来自 ${targets.length} 个会话）`)
     }
+  } else if (command === 'reactors') {
+    const chatId = chatIdOf(chatArg)
+    const report = await transport.reactionReport({ chatId, limit })
+    if (json) {
+      console.log(JSON.stringify(report, null, 2))
+    } else {
+      console.log(`扫描 ${report.scanned} 条消息，其中 ${report.withReactions} 条有表情回应`)
+      if (report.reactors.length === 0) {
+        console.log('(没有表情回应)')
+      } else {
+        for (const row of report.reactors) {
+          const handle = row.username === '' ? '' : ` (@${row.username})`
+          const lag = row.medianLagSeconds === undefined ? '-' : `${row.medianLagSeconds}s`
+          const flag = row.suspectedBot ? '  ⚠ 疑似自动点赞' : ''
+          console.log(`${row.userId}\t${row.count}/${report.withReactions}\t${Math.round(row.share * 100)}%\t中位延迟 ${lag}\t${row.name}${handle}${flag}`)
+        }
+      }
+    }
+  } else if (command === 'reactions') {
+    const chatId = chatIdOf(chatArg)
+    if (idArg === undefined || idArg === true) fail('需要 --id <消息编号>')
+    const result = await transport.reactions({ chatId, messageId: Number(idArg) })
+    if (json) {
+      console.log(JSON.stringify(result, null, 2))
+    } else if (result.counts.length === 0) {
+      console.log('(这条消息没有表情回应)')
+    } else {
+      console.log(result.counts.map(row => `${row.emoji || `document:${row.documentId}`}×${row.count}`).join('  '))
+      for (const reactor of result.reactors) {
+        const lag = reactor.lagSeconds === undefined ? '-' : `${reactor.lagSeconds}s 后`
+        console.log(`  ${reactor.userId}  ${reactor.emoji}  ${lag}`)
+      }
+    }
   } else if (command === 'edit') {
     const chatId = chatIdOf(chatArg)
     if (idArg === undefined || idArg === true) fail('需要 --id <要编辑的消息编号>')
