@@ -44,6 +44,7 @@ Telegram ──MTProto──▶ gramjs（DSH 宿主进程内）──▶ Cordis 
 | `scripts/use-session.mjs` | 命令行切换账号（与卡片等价） |
 | `scripts/tg.mjs` | 读群/频道：未读数、历史、引用、提及、媒体落地 |
 | `skills/telegram-read/` | 上面这件事的工作流说明（装到 `~/.dsh/skills/`） |
+| `presets/chat-reply.patch.yml` | 「聊天回复」模式：把上面这套流程固化成可选的 agent preset |
 | `docs/design.md` | 形态、不变量、失败语义 |
 | `docs/contracts/` | 两侧契约的调研笔记 |
 
@@ -251,7 +252,7 @@ node scripts\tg.mjs media --chat -1001408072877 --id 2971127
 每行末尾是 `t.me` 链接，官方客户端可直接跳转：公开群用 `t.me/<username>/<id>`，
 私有超级群用 `t.me/c/<内部频道 id>/<id>`。
 
-`--json` 输出结构化结果。单次最多读 1000 条，更早的历史用 `--before <本页最小 id>` 继续翻。
+`--json` 输出结构化结果。单次最多读 5000 条，更早的历史用 `--before <本页最小 id>` 继续翻。
 
 配套技能 `skills/telegram-read/SKILL.md` 描述「找会话 → 读未读 → 归纳 → 贴链接」的流程，
 装到用户技能目录即可被 agent 自动加载：
@@ -259,6 +260,32 @@ node scripts\tg.mjs media --chat -1001408072877 --id 2971127
 ```powershell
 Copy-Item skills\telegram-read -Recurse -Force $env:USERPROFILE\.dsh\skills\
 ```
+
+### 代回消息
+
+`send` / `reply` 默认只回显（dry-run），加 `--send` 才发出：
+
+```powershell
+# 采样本人在这个群里的说话方式
+node scripts\tg.mjs read --chat -1001232474711 --from-me --limit 40
+
+# 起草 → 检查 → 发送
+node scripts\tg.mjs reply --chat -1001232474711 --id 4888 --text-file reply.txt
+node scripts\tg.mjs reply --chat -1001232474711 --id 4888 --text-file reply.txt --send
+```
+
+发出后工具把 `会话id:消息id` 记进 `state/agent-replies.json`，之后读该会话时这条带
+`{agent-reply}`。标记只在本地，群里看不到——用来区分「本人回的」和「代回的」。
+
+### 「聊天回复」模式（agent preset）
+
+`presets/chat-reply.patch.yml` 把上面这套流程固化成 DSH 的一个可选模式：基于 shipped 的
+`standard` 组合，去掉 plan mode（聊天要能直接发送），persona 换成聊天场景的策略
+（先读、判断大小事、模仿语气、克制发送、看图、给链接、边界）。
+
+安装：把该文件的 `- insert:` 块追加到 profile 的 `cordis.patch.yml`。loader 会热加载，
+条目状态变 `active` 后即可在模式选择器里选到；想让 IM 自动回复也用它，把 `im` 的
+`defaultDispatch.agentPreset` 从 `standard` 改成 `chat-reply`。
 
 ## 运行与排错
 
