@@ -153,6 +153,12 @@ export class TelegramBot extends Adapter {
    * the profile runs.
    */
   async connect() {
+    // A transport that can switch accounts in place reports the new identity here, so a
+    // replaced session file re-binds the adapter without a reload.
+    this.transport.onSessionChange?.(status => {
+      if (this._abort.signal.aborted) return
+      this._adopt(status)
+    })
     const status = await this.transport.start()
     if (!this._adopt(status)) this._watchAuthorization()
   }
