@@ -305,7 +305,7 @@ function compactLine(message) {
   if (message.quoted) marks.push(`「${String(message.quoted).slice(0, 40)}」`)
   if (message.media) marks.push(`[${message.media.kind}]`)
   if (message.agentReply) marks.push('{agent}')
-  return `${stamp} ${who}: ${body}${marks.length === 0 ? '' : ` ${marks.join(' ')}`}`
+  return `${stamp} #${message.id} ${who}: ${body}${marks.length === 0 ? '' : ` ${marks.join(' ')}`}`
 }
 
 /** Media as one short bracket. */
@@ -466,6 +466,8 @@ try {
     let read = 0
     const flush = async () => {
       if (buffer.length === 0) return
+      // Pages arrive newest-first, so a batch is only chronological after sorting by id.
+      buffer.sort((left, right) => left.id - right.id)
       const name = `part-${String(parts.length + 1).padStart(3, '0')}.md`
       const header = `# 第 ${parts.length + 1} 段 (#${buffer[0].id} .. #${buffer.at(-1).id})\n\n`
       await writeFile(join(dir, name), header + buffer.map(compactLine).join('\n') + '\n', 'utf8')
@@ -474,7 +476,8 @@ try {
         from: buffer[0].id,
         to: buffer.at(-1).id,
         count: buffer.length,
-        time: new Date(buffer[0].date).toISOString().slice(0, 16).replace('T', ' '),
+        fromTime: new Date(buffer[0].date).toISOString().slice(0, 16).replace('T', ' '),
+        toTime: new Date(buffer.at(-1).date).toISOString().slice(0, 16).replace('T', ' '),
       })
       buffer = []
     }
@@ -503,10 +506,11 @@ try {
       total: read,
       hasMore,
       chunkSize,
+      order: 'parts run oldest to newest; every part is chronological',
       parts,
     }, null, 2)}\n`, 'utf8')
     console.log(`${dir} total=${read} parts=${parts.length}`)
-    console.log(`最新 ${parts[0]?.time ?? '-'} 最早 ${parts.at(-1)?.time ?? '-'}`)
+    console.log(`最早 ${parts[0]?.fromTime ?? '-'} 最新 ${parts.at(-1)?.toTime ?? '-'}`)
   } else if (command === 'read') {
     const chatId = chatIdOf(chatArg)
     const limitFlag = flag('limit', undefined)
@@ -594,7 +598,7 @@ try {
         parts,
       }, null, 2)}\n`, 'utf8')
       console.log(`${dir} total=${payload.count} parts=${parts.length} hasMore=${payload.hasMore}${first === undefined ? '' : ` chat=${first.chat.title}`}`)
-      console.log(`最新 ${parts[0]?.time ?? '-'} 最早 ${parts.at(-1)?.time ?? '-'}`)
+      console.log(`最早 ${parts[0]?.fromTime ?? '-'} 最新 ${parts.at(-1)?.toTime ?? '-'}`)
     } else if (outPath !== undefined && outPath !== true) {
       // One connection for the whole batch: several concurrent clients trip FloodWait.
       const target = resolve(String(outPath))
