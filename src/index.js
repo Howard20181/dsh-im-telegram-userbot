@@ -18,15 +18,16 @@ import { readFileSync } from 'node:fs'
 import { Adapter, PlatformError } from '@deepseek-ai/cordis-plugin-im-core'
 
 import { Config } from './config.js'
-import { DaemonClient, DaemonError } from './daemon.js'
 import { inboundMessage, messageIdOf, splitMessageId } from './decode.js'
 import { createTextMode } from './mode.js'
 import { registerAccount } from './account.js'
+import { TransportError, createTransport } from './transport/index.js'
+import { FileLogger } from './log.js'
 
 export { Config } from './config.js'
-export { DaemonClient, DaemonError } from './daemon.js'
 export { createTextMode } from './mode.js'
 export { present, registerAccount } from './account.js'
+export { GramjsTransport, DaemonTransport, TransportError, createTransport } from './transport/index.js'
 export { chatRef, contentOf, inboundMessage, messageIdOf, splitMessageId } from './decode.js'
 
 /** Package root, which holds `daemon/`; a deployment may override it through the row config. */
@@ -79,8 +80,8 @@ export class TelegramBot extends Adapter {
   /** Username of the authorized account, used to recognise a `@mention` of itself. */
   selfUsername = ''
 
-  /** The daemon's supervisor and typed HTTP client. */
-  daemon
+  /** The MTProto transport (`gramjs` in-process, or the Python `daemon` over HTTP). */
+  transport
 
   _modes
   _abort = new AbortController()
@@ -93,9 +94,17 @@ export class TelegramBot extends Adapter {
    */
   constructor(ctx, config) {
     const projectDir = config.projectDir ?? PACKAGE_DIR
-    const resolved = { ...config, projectDir, ...resolveCredentials({ ...config, projectDir }) }
+    const resolved = {
+      ...config,
+      projectDir,
+      sessionStringFile: config.sessionStringFile ?? join(projectDir, 'state', 'session.txt'),
+      logFile: config.logFile ?? join(projectDir, 'logs', `telegram-${config.account ?? 'default'}.log`),
+      ...resolveCredentials({ ...config, projectDir }),
+    }
     super(ctx, resolved, { id: `telegram:${resolved.account}`, platform: 'telegram' })
-    this.daemon = new DaemonClient(resolved, ctx)
+    // One file the operator can tail: a protocol failure has no other trace in a profile.
+    this.logger = new FileLogger(resolved.logFile, ctx.logger)
+    this.transport = createTransport(resolved, { ...ctx, logger: this.logger })
     // `Adapter.modes` is a table keyed by mode id, not one mode: core resolves an id per publication.
     this._modes = { text: createTextMode() }
     // `satori:telegram/<selfId>/media?chat=…&message=…`: the only source the IM host accepts
@@ -106,7 +115,7 @@ export class TelegramBot extends Adapter {
       if (!Number.isFinite(chat) || !Number.isFinite(message)) {
         return new Response('chat and message are required', { status: 400 })
       }
-      const upstream = await this.daemon.media({ chatId: chat, messageId: message }, request.signal)
+      const upstream = await this.transport.media({ chatId: chat, messageId: message }, request.signal)
       const headers = new Headers()
       for (const key of ['content-type', 'content-length', 'cache-control']) {
         const value = upstream.headers.get(key)
@@ -144,7 +153,7 @@ export class TelegramBot extends Adapter {
    * the profile runs.
    */
   async connect() {
-    const status = await this.daemon.start()
+    const status = await this.transport.start()
     if (!this._adopt(status)) this._watchAuthorization()
   }
 
@@ -153,7 +162,7 @@ export class TelegramBot extends Adapter {
     const me = status?.me
     if (me === undefined || me === null) {
       this.offline(new Error('telegram: the user session is not authorized yet'))
-      this.ctx.logger.warn('[telegram] the session is not authorized; waiting for a login')
+      this.logger.warn('[telegram] the session is not authorized; waiting for a login')
       return false
     }
     this.selfId = String(me.id)
@@ -165,15 +174,15 @@ export class TelegramBot extends Adapter {
       isBot: false,
     }
     this.online()
-    this.ctx.logger.info(`[telegram] connected as ${this.selfId}${this.selfUsername ? ` (@${this.selfUsername})` : ''}`)
+    this.logger.info(`[telegram] connected as ${this.selfId}${this.selfUsername ? ` (@${this.selfUsername})` : ''}`)
     this._loop ??= this._consume().catch(error => {
-      this.ctx.logger.error('[telegram] update loop stopped', error)
+      this.logger.error('[telegram] update loop stopped', error)
       this.offline(error)
     })
     return true
   }
 
-  /** While unauthorized, poll the daemon so a login finished elsewhere goes online by itself. */
+  /** While unauthorized, poll the transport so a login finished elsewhere goes online by itself. */
   _watchAuthorization() {
     if (this._watch !== null) return
     this._watch = (async () => {
@@ -181,33 +190,32 @@ export class TelegramBot extends Adapter {
         await new Promise(resolve => setTimeout(resolve, 5000))
         if (this._abort.signal.aborted) return
         try {
-          const answer = await this.daemon.request('/v1/health', { timeoutMs: 10_000 })
-          if (this._adopt(answer.status)) return
+          if (this._adopt(await this.transport.status())) return
         } catch (error) {
-          this.ctx.logger.debug?.(`[telegram] still unauthorized: ${error?.message ?? error}`)
+          this.logger.debug?.(`[telegram] still unauthorized: ${error?.message ?? error}`)
         }
       }
     })()
   }
 
-  /** Stop pulling updates and shut the daemon down. */
+  /** Stop pulling updates and release the transport. */
   async disconnect() {
     this._abort.abort()
     await this._watch?.catch(() => {})
     await this._loop?.catch(() => {})
     this._watch = null
     this._loop = null
-    await this.daemon.stop()
+    await this.transport.stop()
   }
 
-  /** Long-poll the daemon ring and hand every message to the intake gate. */
+  /** Long-poll the transport ring and hand every message to the intake gate. */
   async _consume() {
     let cursor = 0
     const signal = this._abort.signal
     while (!signal.aborted) {
-      const page = await this.daemon.events(cursor, this.config.pollTimeoutMs, signal)
+      const page = await this.transport.events(cursor, this.config.pollTimeoutMs, signal)
       if (page.gap) {
-        this.ctx.logger.warn('[telegram] the daemon event ring overflowed; some messages were never delivered')
+        this.logger.warn('[telegram] the event ring overflowed; some messages were never delivered')
       }
       cursor = page.cursor
       for (const event of page.events) {
@@ -217,7 +225,7 @@ export class TelegramBot extends Adapter {
     }
   }
 
-  /** Decode one daemon event into a `Session` and store it. */
+  /** Decode one transport event into a `Session` and store it. */
   async _handle(event) {
     // Edits and deletions do not map onto the append-only message store: the platform would
     // need a rewrite event, which the host does not have.
@@ -229,12 +237,12 @@ export class TelegramBot extends Adapter {
         bot: this,
       })
       if (this.config.debug) {
-        this.ctx.logger.debug(`[telegram] inbound ${message.id} from ${message.sender.id}`)
+        this.logger.debug(`[telegram] inbound ${message.id} from ${message.sender.id}`)
       }
       await this.receive(this.session({ type: 'message', id: message.id, timestamp: message.time, message }))
     } catch (error) {
       // One refused event must not stop the stream; the daemon cursor already moved past it.
-      this.ctx.logger.warn(`[telegram] inbound ${event?.message?.id ?? '?'} was refused by intake: ${error?.message ?? error}`)
+      this.logger.warn(`[telegram] inbound ${event?.message?.id ?? '?'} was refused by intake: ${error?.message ?? error}`)
     }
   }
 
@@ -250,7 +258,7 @@ export class TelegramBot extends Adapter {
    */
   async upload(ref, scope, ctx) {
     const fetched = await ctx.fetch(ref.src, ctx.signal)
-    const uploaded = await this.daemon.upload(fetched.data, {
+    const uploaded = await this.transport.upload(fetched.data, {
       name: fetched.name ?? ref.meta.name,
       mime: fetched.mime ?? ref.meta.mime,
     })
@@ -276,7 +284,7 @@ export class TelegramBot extends Adapter {
     }
     const replyTo = ctx.quote === undefined ? undefined : Number(splitMessageId(ctx.quote).messageId)
     const threadId = this.threadIdOf(target)
-    const answer = await this.daemon.send({
+    const answer = await this.transport.send({
       chatId,
       html: payload.html ?? '',
       text: payload.text ?? '',
@@ -307,7 +315,7 @@ export class TelegramBot extends Adapter {
     if (Array.isArray(part.raw?.messageIds)) {
       for (const id of part.raw.messageIds) if (!ids.includes(Number(id))) ids.push(Number(id))
     }
-    await this.daemon.delete({ chatId: Number(chatId ?? handle.target.chat.id), messageIds: ids })
+    await this.transport.delete({ chatId: Number(chatId ?? handle.target.chat.id), messageIds: ids })
   }
 
   /**
@@ -319,7 +327,7 @@ export class TelegramBot extends Adapter {
    */
   async getMessage(chat, id) {
     const { messageId } = splitMessageId(id)
-    const described = await this.daemon.message({ chatId: Number(chat.id), messageId: Number(messageId) })
+    const described = await this.transport.message({ chatId: Number(chat.id), messageId: Number(messageId) })
     return inboundMessage(described, { selfId: this.selfId, selfUsername: this.selfUsername, bot: this })
   }
 
@@ -332,7 +340,7 @@ export class TelegramBot extends Adapter {
    * @returns {Promise<import('@deepseek-ai/cordis-plugin-im-core').MembersPage>}
    */
   async members(chat, cursor, limit) {
-    const page = await this.daemon.members({
+    const page = await this.transport.members({
       chatId: Number(chat.id),
       limit: limit ?? 200,
       offset: cursor === undefined ? 0 : Number(cursor),
@@ -353,17 +361,18 @@ export class TelegramBot extends Adapter {
   }
 
   /**
-   * Map a daemon refusal onto the core taxonomy.
+   * Map a transport refusal onto the core taxonomy.
    *
    * `published` decides whether `dsh-im` reports `failed` (safe to resend) or `uncertain`:
-   * a daemon answer means nothing was published, a lost connection means the outcome is unknown.
+   * a platform answer means nothing was published; a lost connection means the outcome is unknown.
    *
    * @param {unknown} error - whatever the platform call raised.
    * @returns {PlatformError}
    */
   classify(error) {
     if (PlatformError.is(error)) return error
-    if (error instanceof DaemonError) {
+    // Both transports raise a coded error: `TransportError` in process, `DaemonError` over HTTP.
+    if (error instanceof TransportError || error?.name === 'DaemonError') {
       const init = {
         code: error.code,
         published: error.sent ? 'unknown' : 'no',
@@ -386,7 +395,9 @@ export class TelegramBot extends Adapter {
         case 'timeout':
           return new PlatformError('retryable', error.message, init)
         default:
-          return new PlatformError(error.status >= 500 ? 'fatal' : 'invalid', error.message, init)
+          return new PlatformError(error.status >= 500 || error.code === 'platform_error'
+            ? 'fatal'
+            : 'invalid', error.message, init)
       }
     }
     return new PlatformError('fatal', error instanceof Error ? error.message : String(error), { cause: error })

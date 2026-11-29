@@ -11,8 +11,9 @@
  * Usage:
  *   node scripts/smoke-adapter.mjs [--chat -1001234567890] [--keep]
  *
- * Environment: `DSH_TG_SESSION`, `DSH_TG_PYTHON`, `DSH_TG_API_ID`, `DSH_TG_API_HASH`
- * (or `DSH_TG_ENV_FILE` pointing at a dotenv file holding `TG_API_ID` / `TG_API_HASH`).
+ * Environment: `DSH_TG_TRANSPORT` (`gramjs` by default, `daemon` for the Python transport),
+ * `DSH_TG_API_ID`, `DSH_TG_API_HASH` (or `DSH_TG_ENV_FILE` pointing at a dotenv file holding
+ * `TG_API_ID` / `TG_API_HASH`), and for the daemon transport `DSH_TG_SESSION` / `DSH_TG_PYTHON`.
  */
 
 import assert from 'node:assert/strict'
@@ -49,6 +50,9 @@ async function waitOnline(ctx, timeoutMs = 60_000) {
   while (Date.now() < deadline) {
     const bot = ctx.bots[0]
     if (bot !== undefined && bot.status === Status.ONLINE) return bot
+    if (bot !== undefined && bot.fiber?.state === 3) {
+      await bot.fiber.await().catch(error => { throw new Error(`the adapter failed to start: ${error?.message ?? error}`) })
+    }
     await new Promise(resolve => setTimeout(resolve, 200))
   }
   throw new Error('the adapter never reached ONLINE')
@@ -63,7 +67,9 @@ const dotenv = process.env.DSH_TG_ENV_FILE === undefined
   ? {}
   : await readDotenv(process.env.DSH_TG_ENV_FILE)
 const config = {
+  transport: process.env.DSH_TG_TRANSPORT ?? 'gramjs',
   account: process.env.DSH_TG_ACCOUNT ?? 'default',
+  sessionStringFile: join(ROOT, 'state', 'session.txt'),
   sessionFile: process.env.DSH_TG_SESSION,
   apiId: Number(process.env.DSH_TG_API_ID ?? dotenv.TG_API_ID),
   apiHash: process.env.DSH_TG_API_HASH ?? dotenv.TG_API_HASH,
@@ -72,8 +78,8 @@ const config = {
   pollTimeoutMs: 5000,
   debug: true,
 }
-assert.ok(config.sessionFile, 'DSH_TG_SESSION is required')
 assert.ok(Number.isFinite(config.apiId), 'DSH_TG_API_ID is required')
+assert.ok(config.transport !== 'daemon' || config.sessionFile !== undefined, 'DSH_TG_SESSION is required for the daemon transport')
 
 const ctx = new Context()
 const created = []
