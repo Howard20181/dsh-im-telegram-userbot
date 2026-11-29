@@ -12,6 +12,9 @@
 import { copyFile, mkdir, readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
+/** Shortest plausible StringSession; shorter files are scratch files, not accounts. */
+const MIN_SESSION_LENGTH = 100
+
 /** Read a session file, or '' when it is missing. */
 async function readSession(path) {
   try {
@@ -46,6 +49,8 @@ export class AccountCatalog {
     for (const file of files) {
       const path = join(this.dir, file)
       const content = await readSession(path)
+      // A stray empty or half-written file must not become a switch target.
+      if (content.length < MIN_SESSION_LENGTH) continue
       accounts.push({ name: file.replace(/\.txt$/, ''), path, active: current !== '' && content === current })
     }
     return accounts
@@ -61,7 +66,7 @@ export class AccountCatalog {
   async switchTo(name) {
     const path = join(this.dir, `${name}.txt`)
     const content = await readSession(path)
-    if (content === '') throw new Error(`账号 ${name} 没有可用的会话文件（${path}）`)
+    if (content.length < MIN_SESSION_LENGTH) throw new Error(`账号 ${name} 没有可用的会话文件（${path}）`)
     await mkdir(join(this.active, '..'), { recursive: true })
     await copyFile(path, this.active)
     this.logger.info(`[telegram] 已切换到账号 ${name}`)

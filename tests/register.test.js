@@ -25,7 +25,10 @@ class FakeAccounts extends Service {
 }
 
 /** A project directory with a prepared account catalog. */
-async function projectWith(accounts = { main: 'SESSION-MAIN' }, active = 'SESSION-MAIN') {
+const MAIN = 'SESSION-MAIN'.padEnd(360, 'a')
+const WORK = 'SESSION-WORK'.padEnd(360, 'b')
+
+async function projectWith(accounts = { main: MAIN }, active = MAIN) {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-tg-card-'))
   const accountsDir = join(dir, 'state', 'accounts')
   await mkdir(accountsDir, { recursive: true })
@@ -69,7 +72,7 @@ async function mountCard(project, transport) {
 }
 
 test('the card offers a switch button for every other prepared account', async () => {
-  const project = await projectWith({ main: 'SESSION-MAIN', work: 'SESSION-WORK' }, 'SESSION-MAIN')
+  const project = await projectWith({ main: MAIN, work: WORK }, MAIN)
   const card = await mountCard(project, {
     status: async () => ({ me: { id: 1, name: 'Main', username: 'main' }, error: '', authorized: true }),
     loginUrl: () => null,
@@ -86,8 +89,29 @@ test('the card offers a switch button for every other prepared account', async (
   }
 })
 
+test('a connected card still offers the new-account sign-in', async () => {
+  const project = await projectWith({ main: MAIN }, MAIN)
+  const card = await mountCard(project, {
+    status: async () => ({ me: { id: 1, name: 'Main', username: 'main' }, error: '', authorized: true }),
+    loginUrl: () => null,
+    supportsNewAccountLogin: true,
+  })
+  try {
+    await until(() => card.registration.source.accounts().length === 1)
+    assert.ok(card.registration.operations.some(operation => operation.kind === 'login'))
+    const display = present(card.registration.source.snapshot())
+    assert.equal(display.phase, 'connected')
+    assert.ok(
+      display.buttons.some(button => button.command.operation === 'login'),
+      'the sign-in button must survive a connected account',
+    )
+  } finally {
+    await card.dispose()
+  }
+})
+
 test('switching copies the chosen session over the active file', async () => {
-  const project = await projectWith({ main: 'SESSION-MAIN', work: 'SESSION-WORK' }, 'SESSION-MAIN')
+  const project = await projectWith({ main: MAIN, work: WORK }, MAIN)
   let identity = { id: 1, name: 'Main', username: 'main' }
   const card = await mountCard(project, {
     status: async () => ({ me: identity, error: '', authorized: true }),
@@ -98,7 +122,7 @@ test('switching copies the chosen session over the active file', async () => {
     identity = { id: 2, name: 'Work', username: 'work' }
     card.registration.source.start('switch:work')
     await until(() => card.registration.source.snapshot().result?.outcome === 'succeeded', 8000)
-    assert.equal((await readFile(project.sessionStringFile, 'utf8')).trim(), 'SESSION-WORK')
+    assert.equal((await readFile(project.sessionStringFile, 'utf8')).trim(), WORK)
     assert.match(present(card.registration.source.snapshot()).status.zh, /Work/)
   } finally {
     await card.dispose()
