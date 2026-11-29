@@ -12,8 +12,11 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { TelegramClient } from 'telegram'
+import { TelegramClient, Api } from 'telegram'
 import { StringSession } from 'telegram/sessions/index.js'
+
+/** How long one QR round waits before asking for the next token. */
+const QR_POLL_MS = 5000
 
 /** One login attempt, from the phone number to the saved session file. */
 export class LoginService {
@@ -64,8 +67,10 @@ export class LoginService {
     this.me = null
     this.savedTo = ''
     this.qr = null
-    this.#wake('code', null)
-    this.#wake('password', null)
+    // Resolve any pending callback with an empty answer: a cancelled login must not leave
+    // gramjs waiting on a promise nobody will settle.
+    this.#wake('code', '')
+    this.#wake('password', '')
     if (client !== null) await client.destroy?.().catch(() => {})
     this.cancelling = false
   }
@@ -88,25 +93,7 @@ export class LoginService {
       try {
         // Unlike `start`, the QR flow does not connect the client itself.
         await client.connect()
-        const user = await client.signInUserWithQrCode(
-          { apiId: this.config.apiId, apiHash: this.config.apiHash },
-          {
-            qrCode: async ({ token, expires }) => {
-              this.qr = { url: qrLoginUrl(token), expires: Number(expires) * 1000 }
-              this.state = 'qr'
-            },
-            password: async hint => {
-              this.hint = hint ?? ''
-              this.qr = null
-              return this.#await('password', 'password_required')
-            },
-            onError: error => {
-              this.error = error?.message ?? String(error)
-              return true
-            },
-          },
-        )
-        this.me = user ?? await client.getMe()
+        this.me = await this.#qrLogin(client)
         const saved = client.session.save()
         if (!saved) throw new Error('登录没有产生会话')
         const path = await this.#save(saved)
@@ -132,6 +119,104 @@ export class LoginService {
       await new Promise(resolve => setTimeout(resolve, 100))
     }
     return this.status()
+  }
+
+  /**
+   * Run the QR login loop and return the authorized account.
+   *
+   * gramjs' own `signInUserWithQrCode` cannot be used here: after the phone approves the
+   * token, its next `ExportLoginToken` call answers `LoginTokenSuccess` and that helper
+   * throws "Unexpected" instead of finishing. This loop handles every answer itself.
+   *
+   * @param {TelegramClient} client - a connected client with no session.
+   * @returns {Promise<object>} the authorized user.
+   */
+  async #qrLogin(client) {
+    const credentials = { apiId: this.config.apiId, apiHash: this.config.apiHash }
+    for (;;) {
+      if (this.cancelling) throw new Error('已取消')
+      let result
+      try {
+        result = await client.invoke(new Api.auth.ExportLoginToken({
+          apiId: credentials.apiId,
+          apiHash: credentials.apiHash,
+          // `exceptIds` takes int64 token ids, not the token bytes; asking fresh each round is enough.
+          exceptIds: [],
+        }))
+      } catch (error) {
+        // A scanned token on an account with two-step verification answers with this error.
+        if (String(error?.message ?? '').includes('SESSION_PASSWORD_NEEDED')) {
+          return await this.#passwordLogin(client)
+        }
+        throw error
+      }
+      if (result.className === 'auth.LoginTokenSuccess') {
+        this.qr = null
+        return result.authorization?.user ?? await client.getMe()
+      }
+      if (result.className === 'auth.LoginTokenMigrateTo') {
+        // The token belongs to another data center: move there and import it.
+        await client._switchDC?.(result.dcId)
+        const imported = await client.invoke(new Api.auth.ImportLoginToken({ token: result.token }))
+        if (imported.className === 'auth.LoginTokenSuccess') {
+          this.qr = null
+          return imported.authorization?.user ?? await client.getMe()
+        }
+        if (imported.className === 'auth.LoginTokenMigrateTo') {
+          throw new Error('登录 token 迁移循环，请重试')
+        }
+        throw new Error(`登录失败：${imported.className}`)
+      }
+      if (result.className !== 'auth.LoginToken') {
+        throw new Error(`未预期的登录响应：${result.className}`)
+      }
+      this.qr = { url: qrLoginUrl(result.token), expires: Number(result.expires) * 1000 }
+      this.state = 'qr'
+      await this.#waitForScan(result.expires)
+    }
+  }
+
+  /**
+   * Finish a login that needs the account's two-step password.
+   *
+   * @param {TelegramClient} client - the client whose token was just approved.
+   * @returns {Promise<object>} the authorized user.
+   */
+  async #passwordLogin(client) {
+    this.qr = null
+    const user = await client.signInWithPassword(
+      { apiId: this.config.apiId, apiHash: this.config.apiHash },
+      {
+        password: async hint => {
+          this.hint = hint ?? ''
+          return this.#await('password', 'password_required')
+        },
+        onError: error => {
+          this.error = error?.message ?? String(error)
+          return true
+        },
+      },
+    )
+    return user ?? await client.getMe()
+  }
+
+  /**
+   * Wait one token round: the platform rotates the code every ~30 seconds.
+   *
+   * While the token is live, a scanned-but-unconfirmed phone has not answered yet, so polling
+   * faster than the expiry is what notices the approval quickly.
+   *
+   * @param {number} expires - unix seconds the current token expires at.
+   * @returns {Promise<void>} resolves when the next round should ask again.
+   */
+  async #waitForScan(expires) {
+    const deadline = Math.min(Number(expires) * 1000, Date.now() + QR_POLL_MS)
+    for (;;) {
+      if (this.cancelling) throw new Error('已取消')
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) return
+      await new Promise(resolve => setTimeout(resolve, Math.min(remaining, 1000)))
+    }
   }
 
   /**
