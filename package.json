@@ -1,6 +1,6 @@
 {
   "name": "dsh-im-telegram-userbot",
-  "version": "0.6.3",
+  "version": "0.8.0",
   "description": "Telegram MTProto userbot adapter for DeepSeek Harness's IM connector (@deepseek-ai/dsh-im)",
   "license": "MIT",
   "private": true,
@@ -14,7 +14,9 @@
     "src",
     "scripts/import-session.mjs",
     "scripts/login.mjs",
+    "scripts/tg.mjs",
     "scripts/use-session.mjs",
+    "skills",
     "cordis.patch.yml",
     "README.md"
   ],
