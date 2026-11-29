@@ -162,20 +162,22 @@ function buildStyleProfile(samples, label) {
   const questions = texts.filter(text => /[？?]$/.test(text.trim())).length
 
   // Repeated short fragments are the closest thing to a verbal tic that can be measured.
+  // ASCII pieces are dropped: they are leftovers of links and product names, not a habit.
   const fragments = new Map()
   for (const text of texts) {
     const clean = text.replace(/[\s\p{P}\p{S}]/gu, '')
     for (let size = 2; size <= 3; size++) {
       for (let index = 0; index + size <= clean.length; index++) {
         const piece = clean.slice(index, index + size)
+        if (/[A-Za-z0-9]/.test(piece)) continue
         fragments.set(piece, (fragments.get(piece) ?? 0) + 1)
       }
     }
   }
   const tics = [...fragments.entries()]
-    .filter(([piece, count]) => count >= Math.max(3, Math.ceil(texts.length * 0.08)) && piece.length >= 2)
+    .filter(([piece, count]) => count >= Math.max(4, Math.ceil(texts.length * 0.01)) && piece.length >= 2)
     .sort((left, right) => right[1] - left[1])
-    .slice(0, 12)
+    .slice(0, 15)
 
   const emoji = new Map()
   for (const text of texts) {
