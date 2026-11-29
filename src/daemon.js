@@ -20,8 +20,6 @@ import { join } from 'node:path'
 
 /** How long the supervisor waits for the daemon to publish its port and answer `/v1/health`. */
 const START_TIMEOUT_MS = 60_000
-/** How long a `shutdown` request waits for the process to exit before it is killed. */
-const STOP_TIMEOUT_MS = 15_000
 
 /** One refused daemon call. */
 export class DaemonError extends Error {
@@ -54,7 +52,11 @@ export class DaemonClient {
     this.base = null
     this.child = null
     this.exited = null
+    /** Single-flight start: a reload can call `connect()` twice before the first daemon answers. */
+    this.starting = null
     this.portFile = join(tmpdir(), `dsh-tg-userbot-${process.pid}.port.json`)
+    /** Published by a running daemon as `{port, pid, token}`, so a second adapter attaches to it. */
+    this.stateFile = join(config.projectDir, 'state', 'daemon.json')
   }
 
   /** @returns {string} absolute path of the staged daemon log. */
@@ -78,32 +80,77 @@ export class DaemonClient {
    *
    * @returns {Promise<object>} the `status` object of `/v1/health`.
    */
-  async start() {
+  start() {
+    this.starting ??= this.#start()
+    return this.starting
+  }
+
+  /** Spawn or attach, then return the session status. */
+  async #start() {
+    const attached = await this.#attach()
+    if (attached !== null) return attached
     if (this.config.autostart) await this.#spawn()
-    await this.#resolveBase()
-    return this.#waitHealthy()
+    try {
+      await this.#resolveBase()
+    } catch (error) {
+      // A reload mounts the plugin twice: the loser of the daemon's singleton lock exits at
+      // once, and must attach to the winner instead of reporting a failed start.
+      const winner = await this.#attach()
+      if (winner !== null) return winner
+      throw error
+    }
+    const status = await this.#waitHealthy()
+    return status
+  }
+
+  /** Reuse the daemon a previous adapter instance started, when it still answers with its token. */
+  async #attach() {
+    let state
+    try {
+      state = JSON.parse(await readFile(this.stateFile, 'utf8'))
+    } catch {
+      return null
+    }
+    if (typeof state?.port !== 'number' || typeof state?.token !== 'string') return null
+    const base = `http://${this.config.host}:${state.port}`
+    try {
+      const response = await fetch(`${base}/v1/health`, {
+        headers: { Authorization: `Bearer ${state.token}` },
+        signal: AbortSignal.timeout(3000),
+      })
+      if (!response.ok) return null
+      const answer = await response.json()
+      this.base = base
+      this.token = state.token
+      this.ctx.logger.info(`[telegram] attached to the running daemon on ${base}`)
+      return answer.status
+    } catch {
+      return null
+    }
   }
 
   /** Ask the daemon to exit, then make sure the child is gone. */
   async stop() {
+    // The daemon is shared by every adapter instance that resolves the same state file, so a
+    // reload must not kill it: it exits on its own idle timeout once nobody polls it.
+    this.base = null
+    this.starting = null
+  }
+
+  /** Ask the daemon to exit now (one-shot scripts and tooling; a profile only detaches). */
+  async shutdown() {
     if (this.base !== null) {
       await this.request('/v1/shutdown', { method: 'POST', timeoutMs: 5000 }).catch(() => {})
     }
-    const child = this.child
-    if (child !== null) {
-      const exited = await Promise.race([
-        this.exited ?? new Promise(resolve => child.once('exit', resolve)).then(() => true),
-        sleep(STOP_TIMEOUT_MS).then(() => false),
-      ])
-      if (!exited) child.kill()
-      this.child = null
-    }
-    await rm(this.portFile, { force: true })
+    this.child = null
     this.base = null
+    this.starting = null
+    await rm(this.portFile, { force: true })
   }
 
   /** Spawn the daemon and capture its exit for diagnostics. */
   async #spawn() {
+    if (this.child !== null && this.child.exitCode === null) return
     await rm(this.portFile, { force: true })
     const env = {
       ...process.env,
@@ -116,6 +163,7 @@ export class DaemonClient {
       DSH_TG_HOST: this.config.host,
       DSH_TG_PORT: String(this.config.port),
       DSH_TG_PORT_FILE: this.portFile,
+      DSH_TG_STATE_FILE: this.stateFile,
       DSH_TG_LOG_FILE: this.logFile,
       DSH_TG_PER_CHAT_RATE: String(this.config.perChatRate),
       DSH_TG_GLOBAL_RATE: String(this.config.globalRate),

@@ -55,6 +55,7 @@ class Daemon:
         self.buffer = buffer
         self.stop_event = asyncio.Event()
         self.started_at = time.monotonic()
+        self.last_request = self.started_at
         self._uploads: dict[str, Path] = {}
         self.login = LoginFlow(service)
 
@@ -63,6 +64,7 @@ class Daemon:
     @web.middleware
     async def _guard(self, request: web.Request, handler: Any) -> web.StreamResponse:
         """Authenticate, then render every `ApiError` as its JSON body."""
+        self.last_request = time.monotonic()
         authorized = request.headers.get('Authorization', '') == f'Bearer {self.settings.token}'
         # The browser page carries the token in its URL: it is opened from the DSH Plugins page
         # with that token in the link, so the operator never types it.
@@ -105,6 +107,22 @@ class Daemon:
             web.post('/v1/shutdown', self.shutdown),
         ])
         return app
+
+    async def watch_idle(self) -> None:
+        """Exit once no adapter has talked to this daemon for `idle_timeout` seconds.
+
+        The daemon outlives an adapter reload on purpose (another instance attaches to it), so
+        it is the idle timer, not the adapter's teardown, that ends the process.
+        """
+        timeout = self.settings.idle_timeout
+        if timeout <= 0:
+            return
+        while True:
+            await asyncio.sleep(max(min(30.0, timeout / 2), 1.0))
+            if time.monotonic() - self.last_request >= timeout:
+                log.info('超过 %.0f 秒没有请求，daemon 退出', timeout)
+                self.stop_event.set()
+                return
 
     # -- handlers --------------------------------------------------------------------------------------------
 

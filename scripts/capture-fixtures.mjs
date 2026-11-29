@@ -60,5 +60,5 @@ try {
   await writeFile(target, text, 'utf8')
   console.log(`wrote ${page.messages.length} messages to ${target}`)
 } finally {
-  await client.stop()
+  await client.shutdown()
 }
