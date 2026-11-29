@@ -8,9 +8,9 @@
 #     disabled: false
 #     config:
 #       account: default
-#       sessionStringFile: C:\dev\repo\dsh-im-telegram-userbot\state\session.txt
-#       projectDir: C:\dev\repo\dsh-im-telegram-userbot
-#       secretsFile: C:\dev\repo\dsh-im-telegram-userbot\state\telegram.env
+#       sessionStringFile: state\session.txt
+#       projectDir: <仓库>
+#       secretsFile: state\telegram.env
 - insert:
     - id: im-telegram
       name: 'dsh-im-telegram-userbot'

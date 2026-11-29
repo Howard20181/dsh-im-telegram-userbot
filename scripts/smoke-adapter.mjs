@@ -26,7 +26,7 @@ import Satori, { Status, h } from '@deepseek-ai/cordis-plugin-im-core'
 import TelegramBot from '../src/index.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const DEFAULT_CHAT = '-1004449790609'
+const DEFAULT_CHAT = '-1001234567890'
 
 /** Read `KEY=VALUE` lines without printing the values. */
 async function readDotenv(path) {

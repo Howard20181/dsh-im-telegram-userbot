@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { inboundMessage } from '../src/decode.js'
 
 const bot = { mediaUrl: ({ chatId, messageId }) => `satori:telegram/42/media?chat=${chatId}&message=${messageId}` }
-const env = { selfId: '42', selfUsername: 'tmpac', bot }
+const env = { selfId: '42', selfUsername: 'alice', bot }
 const fixture = JSON.parse(await readFile(new URL('./fixtures/messages.json', import.meta.url), 'utf8'))
 
 /** Flatten an element tree into an array of nodes. */

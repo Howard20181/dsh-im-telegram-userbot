@@ -4,14 +4,14 @@
       "id": 4,
       "date": 1787765443000,
       "chat": {
-        "id": -1004449790609,
+        "id": -1001234567890,
         "kind": "channel",
-        "title": "技术测试 聊天"
+        "title": "测试群"
       },
       "sender": {
-        "id": 1496385201,
-        "name": "Tmpac",
-        "username": "tmpac",
+        "id": 1000000001,
+        "name": "Alice",
+        "username": "alice",
         "isBot": false
       },
       "text": "",
@@ -22,14 +22,14 @@
       "id": 7,
       "date": 1787767299000,
       "chat": {
-        "id": -1004449790609,
+        "id": -1001234567890,
         "kind": "channel",
-        "title": "技术测试 聊天"
+        "title": "测试群"
       },
       "sender": {
-        "id": 1115284730,
-        "name": "Hwr",
-        "username": "HowardWoor",
+        "id": 1000000002,
+        "name": "Bob",
+        "username": "bob",
         "isBot": false
       },
       "text": "",
@@ -46,14 +46,14 @@
       "id": 8,
       "date": 1787767626000,
       "chat": {
-        "id": -1004449790609,
+        "id": -1001234567890,
         "kind": "channel",
-        "title": "技术测试 聊天"
+        "title": "测试群"
       },
       "sender": {
-        "id": 1115284730,
-        "name": "Hwr",
-        "username": "HowardWoor",
+        "id": 1000000002,
+        "name": "Bob",
+        "username": "bob",
         "isBot": false
       },
       "text": "",
@@ -70,14 +70,14 @@
       "id": 9,
       "date": 1787770507000,
       "chat": {
-        "id": -1004449790609,
+        "id": -1001234567890,
         "kind": "channel",
-        "title": "技术测试 聊天"
+        "title": "测试群"
       },
       "sender": {
-        "id": 1115284730,
-        "name": "Hwr",
-        "username": "HowardWoor",
+        "id": 1000000002,
+        "name": "Bob",
+        "username": "bob",
         "isBot": false
       },
       "text": "",
@@ -94,9 +94,9 @@
       "id": 13,
       "date": 1787773845000,
       "chat": {
-        "id": -1004449790609,
+        "id": -1001234567890,
         "kind": "channel",
-        "title": "技术测试 聊天"
+        "title": "测试群"
       },
       "sender": {
         "id": 0,

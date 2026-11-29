@@ -11,7 +11,7 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 - 命令固定为：
 
   ```powershell
-  node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs <子命令> [选项]
+  node scripts\tg.mjs <子命令> [选项]
   ```
 
   凭据与会话读 `state/telegram.env` 和 `state/session.txt`，都已配置好，不要索取、不要输出。
@@ -105,7 +105,7 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 `read` 只给出媒体类型和大小，要看清内容需要先落地再看：
 
 ```powershell
-node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs media --chat -100… --id 2971127
+node scripts\tg.mjs media --chat -100… --id 2971127
 ```
 
 输出绝对路径后，用 `read_image` 打开它。
@@ -149,7 +149,7 @@ ffmpeg -y -loglevel error -i <上一步的路径> -vf "fps=2,scale=240:-1,tile=4
 - `[主人]` 是发送者设置的头衔，Telegram 把它随消息带给客户端；
 - `匿名 = Howard` 是命令用 `admins` 的头衔表反查出来的；同一头衔被多人使用时显示 `匿名 = A/B（同头衔）`，只能说「这几个人之一」；
 - 头衔查不到人时只显示 `匿名管理员`；
-- 普通用户发的消息，其自身头衔也显示在名字后，例如 `Tmpac (@tmpac) [RBQ]:`。
+- 普通用户发的消息，其自身头衔也显示在名字后，例如 `Alice (@alice) [RBQ]:`。
 
 ## 代回消息
 
@@ -178,7 +178,7 @@ ffmpeg -y -loglevel error -i <上一步的路径> -vf "fps=2,scale=240:-1,tile=4
 先读本人在这个会话的历史，模仿的是他的说话方式而不是你的：
 
 ```powershell
-node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs read --chat -100… --from-me --limit 40
+node scripts\tg.mjs read --chat -100… --from-me --limit 40
 ```
 
 看四件事：句子长短、是否用标点、口头禅和语气词、emoji 频率。群聊里通常短、口语、少标点；不要写成公文或客服腔，不要加「希望这对你有帮助」这类收尾。
@@ -189,7 +189,7 @@ node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs read --chat -100… --fr
 
 ```powershell
 # 重建档案：只统计本人的发言，纯计算，不调用模型
-node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs style --all --limit 200
+node scripts\tg.mjs style --all --limit 200
 # → state/style/default.md
 ```
 
@@ -212,10 +212,10 @@ node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs style --all --limit 200
 
 ```powershell
 # 1) 干跑：只回显，不发出（默认）
-node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs reply --chat -100… --id 2971142 --text-file reply.txt
+node scripts\tg.mjs reply --chat -100… --id 2971142 --text-file reply.txt
 
 # 2) 确认无误后真正发送
-node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs reply --chat -100… --id 2971142 --text-file reply.txt --send
+node scripts\tg.mjs reply --chat -100… --id 2971142 --text-file reply.txt --send
 ```
 
 发送成功后工具会把 `会话id:消息id` 记进 `state/agent-replies.json`，之后读该会话时这条会带 `{agent-reply}`。
@@ -236,17 +236,17 @@ node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs reply --chat -100… --i
 
 ```powershell
 # 有哪些包
-node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs stickers
+node scripts\tg.mjs stickers
 
 # 包里有哪几个（带 emoji 提示）
-node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs stickers --set AmashiroNatsukiEars_NoWord
+node scripts\tg.mjs stickers --set AmashiroNatsukiEars_NoWord
 
 # 发之前先看清楚：emoji 只是提示，可能和实际画面不符
-node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs sticker-file --set AmashiroNatsukiEars_NoWord --index 1
+node scripts\tg.mjs sticker-file --set AmashiroNatsukiEars_NoWord --index 1
 # 然后用 read_image 打开上一步的路径
 
 # 确认过再发
-node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs send-sticker --chat -100… --set AmashiroNatsukiEars_NoWord --index 1 --send
+node scripts\tg.mjs send-sticker --chat -100… --set AmashiroNatsukiEars_NoWord --index 1 --send
 ```
 
 - **必须先把图看清楚再发**：贴纸包的 emoji 是上传者随手标的，标 `💤` 的也可能是别的画面。`sticker-file` 落地 + `read_image` 是唯一可靠的办法；动画贴纸（webm）按下面的抽帧法看几帧。
@@ -260,7 +260,7 @@ node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs send-sticker --chat -100
 一个账号给某个群绝大多数消息都点、且几乎每条都在一分钟内点完，那就不是人在看。
 
 ```powershell
-node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs reactors --chat -100… --limit 500
+node scripts\tg.mjs reactors --chat -100… --limit 500
 ```
 
 两项同时成立才标 `⚠ 疑似自动点赞`：**覆盖率 ≥ 60%** 且 **中位延迟 ≤ 60 秒**。只看覆盖率会误伤——
@@ -276,7 +276,7 @@ node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs reactors --chat -100… 
 **先查权限，再动手**：
 
 ```powershell
-node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs rights --chat -100…
+node scripts\tg.mjs rights --chat -100…
 ```
 
 ```

@@ -17,20 +17,20 @@ test('an account with no session offers only a check', () => {
 test('a connected account reports who it is and the active session file', () => {
   const display = present({
     account: account(
-      { id: 42, name: 'Tmpac', username: 'tmpac' },
+      { id: 42, name: 'Alice', username: 'alice' },
       { accounts: [{ name: 'main', path: 'x', active: true }, { name: 'work', path: 'y', active: false }] },
     ),
   })
   assert.equal(display.phase, 'connected')
-  assert.match(display.status.zh, /Tmpac/)
+  assert.match(display.status.zh, /Alice/)
   assert.deepEqual(display.buttons.map(button => button.command.operation), ['switch:work', 'check'])
-  assert.deepEqual(display.notes.map(note => note.text.zh), ['@tmpac', '会话文件：main'])
+  assert.deepEqual(display.notes.map(note => note.text.zh), ['@alice', '会话文件：main'])
 })
 
 test('a connected account can still sign in another one', () => {
   const display = present({
     account: account(
-      { id: 42, name: 'Tmpac', username: 'tmpac' },
+      { id: 42, name: 'Alice', username: 'alice' },
       { canSignInNewAccount: true, accounts: [{ name: 'main', path: 'x', active: true }] },
     ),
   })

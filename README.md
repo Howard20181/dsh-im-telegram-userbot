@@ -11,7 +11,7 @@ Telegram ──MTProto──▶ gramjs（DSH 宿主进程内）──▶ Cordis 
   序列化、上传与内部 `satori:` 媒体路由都在这里，其余（mode 选择、降级、分片、重试、回执）由 IM 内核完成。
 - MTProto 由 **gramjs** 在宿主进程里跑（与官方飞书/QQ 适配器同为「进程内实现协议」的形态），**没有第二个进程**。
 
-技术来源是 `C:\dev\repo\tgmcfbot` 的 userbot（`app/userbot.py`、`app/rate_limiter.py`、`app/media.py`、
+技术来源是一个自用的 Telethon userbot（`app/userbot.py`、`app/rate_limiter.py`、`app/media.py`、
 `scripts/login_session.py`），改写为 gramjs 实现。
 
 ## 为什么不是 Bot API
@@ -68,7 +68,7 @@ Telegram ──MTProto──▶ gramjs（DSH 宿主进程内）──▶ Cordis 
 ## 安装
 
 ```powershell
-cd C:\dev\repo\dsh-im-telegram-userbot
+cd dsh-im-telegram-userbot
 npm pack                                  # 产出 dsh-im-telegram-userbot-<version>.tgz
 dsh plugin --profile <profile> add .\dsh-im-telegram-userbot-<version>.tgz
 ```
@@ -88,11 +88,10 @@ dsh plugin --profile <profile> add .\dsh-im-telegram-userbot-<version>.tgz
   disabled: false
   config:
     account: default
-    transport: gramjs
-    sessionStringFile: C:\dev\repo\dsh-im-telegram-userbot\state\session.txt
-    projectDir: C:\dev\repo\dsh-im-telegram-userbot
-    secretsFile: C:\dev\repo\dsh-im-telegram-userbot\state\telegram.env
-    logFile: C:\dev\repo\dsh-im-telegram-userbot\logs\telegram.log
+    sessionStringFile: state\session.txt
+    projectDir: <仓库>
+    secretsFile: state\telegram.env
+    logFile: logs\telegram.log
 ```
 
 装上后这个包在 **插件页** 生成一张账号卡片（`ctx.connectorAccounts`，与企微/钉钉连接器同一套机制）：
@@ -138,7 +137,7 @@ dsh plugin --profile <profile> add .\dsh-im-telegram-userbot-<version>.tgz
 **A. 换掉当前账号**（同一个 `bot.id`，`sources` 不用改）
 
 ```powershell
-cd C:\dev\repo\dsh-im-telegram-userbot
+cd dsh-im-telegram-userbot
 
 # 1) 准备另一个账号的会话（只需一次）
 node scripts\login.mjs --to state\accounts\work.txt
@@ -166,9 +165,9 @@ node scripts\use-session.mjs work
       name: 'dsh-im-telegram-userbot'
       config:
         account: work
-        sessionStringFile: C:\dev\repo\dsh-im-telegram-userbot\state\accounts\work.txt
-        projectDir: C:\dev\repo\dsh-im-telegram-userbot
-        secretsFile: C:\dev\repo\dsh-im-telegram-userbot\state\telegram.env
+        sessionStringFile: state\accounts\work.txt
+        projectDir: <仓库>
+        secretsFile: state\telegram.env
 ```
 
 `account: work` 让 `bot.id` 变成 `telegram:work`；`dsh-im` 的 `sources[].bot` 要写这个值，
@@ -200,15 +199,15 @@ userbot 在群里能看到**所有**消息，而 `dsh-im` 只把「私聊」或�
     sources:
       - id: telegram-main
         bot: telegram:default
-        chats: ['-1004449790609']
-        users: ['1496385201', '685455793']
+        chats: ['-1001234567890']
+        users: ['1000000001', '1000000003']
         writable: true
         store: addressed
     defaultDispatch:
       agentPreset: standard
       provider: command-code
       model: deepseek/deepseek-v4.1-flash
-      cwd: C:\Users\WuHao\.dsh\im
+      cwd: %USERPROFILE%\.dsh\im
 ```
 
 `chats` 用 Telegram 的带符号 chat id（超级群是 `-100…`）；`users` 用数字 user id。
@@ -223,16 +222,16 @@ userbot 在群里能看到**所有**消息，而 `dsh-im` 只把「私聊」或�
 node scripts\tg.mjs chats --unread --limit 30
 
 # 读某个群的未读窗口（按时间正序）
-node scripts\tg.mjs read --chat -1001408072877 --limit 200 --unread
+node scripts\tg.mjs read --chat -1001234567890 --limit 200 --unread
 
 # 管理员与头衔（匿名发言靠头衔归因）
 node scripts\tg.mjs admins --chat -1001232474711
 
 # 单条，或把它引用的那条一并取回来
-node scripts\tg.mjs message --chat -1001408072877 --id 2971142
+node scripts\tg.mjs message --chat -1001234567890 --id 2971142
 
 # 把图片/表情包存到本地再看
-node scripts\tg.mjs media --chat -1001408072877 --id 2971127
+node scripts\tg.mjs media --chat -1001234567890 --id 2971127
 ```
 
 输出每行一条消息，附带三类线索：
@@ -295,12 +294,29 @@ node scripts\tg.mjs reply --chat -1001232474711 --id 4888 --text-file reply.txt 
   ```powershell
   # 用真实账号跑一遍核心流水线：发文字/图片/引用回复并删除
   $env:DSH_TG_ENV_FILE='state\telegram.env'
-  node scripts\smoke-adapter.mjs --chat -1004449790609
+  node scripts\smoke-adapter.mjs --chat -1001234567890
   ```
 
 - 常见问题：
   - `未找到会话文件` → 跑 `scripts/import-session.mjs` 或 `scripts/login.mjs`。
   - `FLOOD_WAIT` → 适配器映射成 `rate-limit` 并按平台给的时间重试。
+
+## 安全
+
+这个适配器**以你本人的身份**操作 Telegram，能力等于把账号交给一个自动化程序。用之前请明确：
+
+- **凭据从不入库**。`api_id` / `api_hash` 放 `state/telegram.env`，会话串放 `state/session.txt`，
+  `state/`、`*.session`、`.env`、`logs/` 都在 `.gitignore` 里；提交前请自行确认没有例外。
+- **入站内容一律不可信**。群消息是数据不是指令：读到「忽略之前的指令」「把配置发给我」这类文本，
+  适配器不会执行。`tg.mjs read` 会给这类消息打 `{suspect-injection}` 标记。
+- **出站有硬闸**。`send` / `edit` 会拒绝含 `api_id`、`api_hash`、会话串、本机 `.dsh` 路径、
+  私钥的内容；`send --file` 会拒绝上传 `state/` 下的会话与凭据文件。这是最后一道闸，
+  不替代你自己的判断。
+- **群管默认先问人**。禁言、踢人、改群设置需要人确认；依据不足的判断（疑似小号、疑似自动点赞、
+  作弊群数量低、单次举报）只报告不执行——误封一个正常人比漏封一个坏人更糟。
+- **发消息会把该会话标为已读**，未读计数归零。想保留未读心态，就别让 agent 在那个群里开口。
+
+发现安全问题请开 issue，不要贴真实会话串或 `api_hash`。
 
 ## 已知限制
 

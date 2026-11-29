@@ -22,7 +22,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
 const chatFlag = args.indexOf('--chat')
 const limitFlag = args.indexOf('--limit')
-const chatId = Number(chatFlag >= 0 ? args[chatFlag + 1] : '-1004449790609')
+const chatId = Number(chatFlag >= 0 ? args[chatFlag + 1] : '-1001234567890')
 const limit = Number(limitFlag >= 0 ? args[limitFlag + 1] : 20)
 
 /** Read `KEY=VALUE` lines without printing the values. */

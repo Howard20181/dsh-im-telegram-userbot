@@ -8,7 +8,7 @@ import { chatRef, contentOf, inboundMessage, messageIdOf, splitMessageId } from 
 /** The bot surface decode needs: the internal media URL of one message. */
 const bot = { mediaUrl: ({ chatId, messageId }) => `satori:telegram/42/media?chat=${chatId}&message=${messageId}` }
 
-const SELF = { selfId: '42', selfUsername: 'tmpac', bot }
+const SELF = { selfId: '42', selfUsername: 'alice', bot }
 
 /** Flatten an element tree into `type`-tagged nodes for assertions. */
 function flatten(node, out = []) {
@@ -85,7 +85,7 @@ test('entity runs become nested inline elements', () => {
 
 test('a text mention of the account marks the message as addressed', () => {
   const message = inboundMessage(described({
-    text: 'ping @tmpac',
+    text: 'ping @alice',
     entities: [{ type: 'text_mention', offset: 5, length: 6, userId: 42 }],
   }), SELF)
   assert.equal(message.mentions.self, true)
@@ -95,7 +95,7 @@ test('a text mention of the account marks the message as addressed', () => {
 
 test('a username mention of the account also marks it addressed', () => {
   const message = inboundMessage(described({
-    text: '@tmpac hi',
+    text: '@alice hi',
     entities: [{ type: 'mention', offset: 0, length: 6 }],
   }), SELF)
   assert.equal(message.mentions.self, true)

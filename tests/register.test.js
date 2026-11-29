@@ -132,7 +132,7 @@ test('switching copies the chosen session over the active file', async () => {
 test('a check reports the current identity', async () => {
   const project = await projectWith()
   const card = await mountCard(project, {
-    status: async () => ({ me: { id: 7, name: 'Tmpac', username: 'tmpac' }, error: '', authorized: true }),
+    status: async () => ({ me: { id: 7, name: 'Alice', username: 'alice' }, error: '', authorized: true }),
     loginUrl: () => null,
   })
   try {

@@ -2,7 +2,7 @@
 
 本文回答一个问题：**一个 IM 平台适配器要满足 `@deepseek-ai/dsh-im` 的哪些契约**。
 
-- 引用基准：`C:\dev\repo\deepseek-harness`（下称 DSH 仓库）。所有 `路径:行号` 都相对该仓库根，行号取自 2026-11-29 的 checkout；DSH 是 pre-stable 项目，升级后需重新核对。
+- 引用基准：`deepseek-harness`（下称 DSH 仓库）。所有 `路径:行号` 都相对该仓库根，行号取自 2026-11-29 的 checkout；DSH 是 pre-stable 项目，升级后需重新核对。
 - 术语：**core** = `@deepseek-ai/cordis-plugin-im-core`（`vendor/im/core`，Satori 内核，提供 `Bot`/`Adapter`/元素树/流水线）；**host** = `@deepseek-ai/dsh-im`（`packages/experimental/im`，提供入库、`im/message` 瀑布、会话托管、`im_*` 工具）。
 - 本项目的形态（见 `README.md`）：`src/` 是 Cordis 插件、`TelegramBot extends Adapter`、与 dsh-im 同进程；MTProto 由 gramjs 在同一进程内实现（`src/transport/gramjs.js`），没有跨进程桥。
 - 本文只写契约与结论，不复述实现细节；需要看样板时对照 `vendor/im/adapter-qq`（无编辑、有被动回复）和 `vendor/im/adapter-lark`（有编辑、有线程、有卡片）。
