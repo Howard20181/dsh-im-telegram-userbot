@@ -5,4 +5,4 @@ Run with `python -m daemon.main` from the project root after installing
 (see `daemon/config.py`) and the session must already be authorized by `scripts/login.py`.
 """
 
-__all__ = ['config', 'errors', 'events', 'main', 'rate_limiter', 'server', 'userbot']
+__all__ = ['config', 'errors', 'events', 'login', 'main', 'rate_limiter', 'server', 'userbot']

@@ -58,6 +58,8 @@ Telegram ──MTProto──▶ Python daemon (Telethon, 常驻) ──127.0.0.1
    .\.venv\Scripts\python.exe scripts\login.py --session C:\path\to\user.session
    ```
 
+   也可以不跑脚本：装上之后在 DSH 里登录（见下一节「在 DSH 里登录」）。
+
 4. DSH 侧已挂载官方 IM 组合包 `@deepseek-ai/dsh-im-bundle`（本适配器只是它下面的一个平台行）。
 
 ## 安装
@@ -89,7 +91,23 @@ dsh plugin --profile <profile> add .\dsh-im-telegram-userbot-0.1.0.tgz
     python: C:\dev\repo\dsh-im-telegram-userbot\.venv\Scripts\python.exe
 ```
 
+装上后这个包在 **插件页** 生成一张账号卡片（`ctx.connectorAccounts`，与企微/钉钉连接器同一套机制）：
+状态、`登录`、`检查`、`取消`，以及登录期间出现的「打开登录页」。
+
 然后给 `dsh-im` 配上准入规则（见下一节），重启该 profile。
+
+### 在 DSH 里登录
+
+卡片上的状态来自 daemon，登录不再是终端里的一次性脚本：
+
+1. 插件页 → 本插件 → `登录`；
+2. 卡片出现「打开登录页」，点它在浏览器打开 daemon 的本地授权页
+   （`http://127.0.0.1:<port>/login?token=…`，token 就是 daemon 的 Bearer，等价于一次性授权）；
+3. 页面上填手机号（国际格式）→ 收到 Telegram 验证码 → 填验证码 →（若开了两步验证再填密码）；
+4. 授权成功后卡片变「已连接」，适配器自动上线并开始收消息。
+
+登录页由本机 daemon 提供，仅监听 `127.0.0.1`；凭据（`api_id` / `api_hash`）不在 profile 里，
+放在 `state/telegram.env`（适配器的 `secretsFile`，默认读取 `TG_API_ID` / `TG_API_HASH`）。
 
 ### 配置项
 
@@ -97,7 +115,8 @@ dsh plugin --profile <profile> add .\dsh-im-telegram-userbot-0.1.0.tgz
 |---|---|---|
 | `account` | `default` | `bot.id = telegram:<account>`，**`sources[].bot` 必须逐字匹配它** |
 | `sessionFile` | 必填 | Telethon SQLite 会话文件 |
-| `apiId` / `apiHash` | 必填 | 账号凭据，放环境变量，别进版本库 |
+| `secretsFile` | `<包目录>/state/telegram.env` | 存 `TG_API_ID` / `TG_API_HASH` 的 dotenv；凭据不进 profile patch |
+| `apiId` / `apiHash` | 无 | 可选覆盖 `secretsFile` 的值 |
 | `python` | 必填 | 能 `import telethon` 的解释器 |
 | `projectDir` | 包目录 | 含 `daemon/` 的目录 |
 | `logFile` | `<projectDir>/logs/daemon.log` | daemon 日志 |

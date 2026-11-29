@@ -70,9 +70,9 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         api_id = int(_text(values, 'DSH_TG_API_ID'))
     except ValueError as error:
         raise ConfigError('DSH_TG_API_ID must be an integer') from error
+    # The session file may not exist yet: the daemon boots unauthorized and serves the login
+    # endpoints instead, so an operator can authorize the account from DSH.
     session = Path(_text(values, 'DSH_TG_SESSION')).expanduser()
-    if not session.is_file():
-        raise ConfigError(f'DSH_TG_SESSION is not an authorized session file: {session}')
     port_file = values.get('DSH_TG_PORT_FILE', '').strip()
     log_file = values.get('DSH_TG_LOG_FILE', '').strip()
     media_dir = Path(_text(values, 'DSH_TG_MEDIA_DIR', str(Path(session).parent / 'media')))

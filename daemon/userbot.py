@@ -115,27 +115,28 @@ class UserbotService:
     async def connect(self) -> dict[str, Any]:
         """Open the session once and stay connected; returns the status snapshot.
 
+        An unauthorized session is a normal state, not an error: the daemon keeps the
+        connection (the login endpoints need it) and reports `authorized: false`.
+
         Raises:
-            ApiError: the session is not authorized, in which case the daemon exits.
+            ApiError: Telegram could not be reached, or the stored session is unusable.
         """
         async with self._lock:
             client = self._client
-            if client is not None and client.is_connected() and self._me is not None:
+            if client is not None and client.is_connected():
+                if self._me is not None:
+                    return self.status()
+                # Connected but unauthorized: keep the client, which the login endpoints use.
+                me = await client.get_me()
+                if me is None:
+                    return self.status()
+                self._adopt(client, me)
                 return self.status()
             if client is not None:
                 await self._disconnect(client)
                 self._client = None
                 self._me = None
-            client = TelegramClient(
-                str(self.settings.session),
-                self.settings.api_id,
-                self.settings.api_hash,
-                catch_up=self.settings.catch_up,
-                connection_retries=None,
-                retry_delay=5,
-            )
-            # FloodWait must reach `_call`, which owns the backoff and the cooldown.
-            client.flood_sleep_threshold = 0
+            client = self._new_client()
             try:
                 await client.connect()
                 me = await client.get_me()
@@ -144,17 +145,54 @@ class UserbotService:
                 await self._disconnect(client)
                 raise unavailable(self._error) from error
             if me is None:
-                self._error = '会话未登录，请先运行 scripts/login.py'
-                await self._disconnect(client)
-                raise unavailable(self._error)
-            self._client = client
-            self._me = me
-            self._error = ''
-            self._peers.clear()
-            self._permissions.clear()
-            self._install_handlers(client)
-            log.info('userbot 已连接 id=%s username=%s', me.id, getattr(me, 'username', None) or '-')
+                self._error = '会话未登录：在 DSH 的插件页或 scripts/login.py 完成登录'
+                self._client = client
+                self._me = None
+                log.warning('用户会话未登录：%s', self.settings.session)
+                return self.status()
+            self._adopt(client, me)
             return self.status()
+
+    def _adopt(self, client: TelegramClient, me: Any) -> None:
+        """Make one authorized client the live session; startup and login completion share this."""
+        self._client = client
+        self._me = me
+        self._error = ''
+        self._peers.clear()
+        self._permissions.clear()
+        self._install_handlers(client)
+        log.info('userbot 已连接 id=%s username=%s', me.id, getattr(me, 'username', None) or '-')
+
+    def _new_client(self) -> TelegramClient:
+        """A client for the configured session and credentials, with FloodWait surfaced."""
+        client = TelegramClient(
+            str(self.settings.session),
+            self.settings.api_id,
+            self.settings.api_hash,
+            catch_up=self.settings.catch_up,
+            connection_retries=None,
+            retry_delay=5,
+        )
+        # FloodWait must reach `_call`, which owns the backoff and the cooldown.
+        client.flood_sleep_threshold = 0
+        return client
+
+    async def login_client(self) -> TelegramClient:
+        """A connected client for the login conversation, authorized or not."""
+        client = self._client
+        if client is not None and client.is_connected():
+            return client
+        client = self._new_client()
+        try:
+            await client.connect()
+        except Exception as error:  # noqa: BLE001 - the page reports the platform's reason
+            raise unavailable(f'连接 Telegram 失败：{type(error).__name__}') from error
+        self._client = client
+        return client
+
+    def adopt_login(self, client: TelegramClient, me: Any) -> None:
+        """Make the client authorized by the login conversation the live session."""
+        self._adopt(client, me)
 
     async def close(self) -> None:
         """Disconnect and drop the client."""

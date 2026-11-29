@@ -63,6 +63,17 @@ export class DaemonClient {
   }
 
   /**
+   * The daemon's local authorization page, which the DSH Plugins page opens for a sign-in.
+   * It carries the bearer token in its query string, so no browser has to hold it elsewhere.
+   *
+   * @returns {string | null} the URL, or null before the daemon published its port.
+   */
+  loginUrl() {
+    if (this.base === null) return null
+    return `${this.base}/login?token=${encodeURIComponent(this.token)}`
+  }
+
+  /**
    * Start (or attach to) the daemon and return its session status.
    *
    * @returns {Promise<object>} the `status` object of `/v1/health`.

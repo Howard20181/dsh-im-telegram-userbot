@@ -58,7 +58,11 @@ async def run(settings: Settings) -> int:
     except ApiError as error:
         log.error('用户会话不可用：%s', error.message)
         return 2
-    log.info('会话就绪 id=%s', status.get('me', {}).get('id'))
+    me = status.get('me') or {}
+    if me:
+        log.info('会话就绪 id=%s', me.get('id'))
+    else:
+        log.warning('会话未登录：daemon 继续运行，登录接口可用')
 
     runner = web.AppRunner(daemon.app(), access_log=None)
     await runner.setup()
