@@ -57,6 +57,9 @@ export function registerAccount(bot) {
     const mount = () => {
       dispose?.()
       const operations = [{ kind: 'check', notice: text('状态已刷新', 'Status refreshed') }]
+      // The page may only start a kind the registration declares, so credential editing needs its
+      // own entry even though the button only appears once a pair is configured.
+      operations.push({ kind: 'credentials', notice: text('API 凭据已保存', 'API credentials saved') })
       if (source.canSignInNewAccount()) operations.push({ kind: 'login', notice: text('新账号已登录', 'New account signed in') })
       for (const account of source.accounts()) {
         if (!account.active) operations.push({ kind: switchKind(account.name), notice: text(`已切换到 ${account.name}`, `Switched to ${account.name}`) })
@@ -311,6 +314,8 @@ function createSource(bot, catalog, onCatalogChange) {
       }
       if (kind === 'credentials') {
         void editCredentials(id).catch(error => {
+          // The page only shows a generic failure, so the reason belongs in the adapter log.
+          bot.logger.warn(`[telegram] 凭据操作失败：${error?.message ?? error}`)
           publish({ error: error?.message ?? String(error) })
           settle('credentials', 'failed', text(error?.message ?? String(error), error?.message ?? String(error)))
         })
