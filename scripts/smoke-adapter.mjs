@@ -24,6 +24,7 @@ import Http from '@deepseek-ai/cordis-plugin-http'
 import Satori, { Status, h } from '@deepseek-ai/cordis-plugin-im-core'
 
 import TelegramBot from '../src/index.js'
+import { resolveApiCredentialsForScript } from '../src/credentials.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const DEFAULT_CHAT = '-1001234567890'
@@ -64,16 +65,19 @@ const keep = args.includes('--keep')
 const dotenv = process.env.DSH_TG_ENV_FILE === undefined
   ? {}
   : await readDotenv(process.env.DSH_TG_ENV_FILE)
+const resolvedApi = process.env.DSH_TG_ENV_FILE === undefined
+  ? resolveApiCredentialsForScript({ projectDir: ROOT })
+  : { apiId: Number(dotenv.TG_API_ID), apiHash: dotenv.TG_API_HASH, source: 'dotenv' }
 const config = {
   account: process.env.DSH_TG_ACCOUNT ?? 'default',
   sessionStringFile: join(ROOT, 'state', 'session.txt'),
-  apiId: Number(process.env.DSH_TG_API_ID ?? dotenv.TG_API_ID),
-  apiHash: process.env.DSH_TG_API_HASH ?? dotenv.TG_API_HASH,
+  apiId: process.env.DSH_TG_API_ID === undefined ? resolvedApi.apiId : Number(process.env.DSH_TG_API_ID),
+  apiHash: process.env.DSH_TG_API_HASH ?? resolvedApi.apiHash,
   logFile: join(ROOT, 'logs', 'smoke-adapter.log'),
   pollTimeoutMs: 5000,
   debug: true,
 }
-assert.ok(Number.isFinite(config.apiId), 'DSH_TG_API_ID is required')
+assert.ok(Number.isFinite(config.apiId), 'api_id / api_hash 未配置：在插件页 Telegram 卡片设置，或设 DSH_TG_API_ID / DSH_TG_API_HASH')
 
 const ctx = new Context()
 const created = []

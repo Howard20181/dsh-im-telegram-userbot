@@ -5,43 +5,40 @@
  * adapter needs neither a daemon nor the terminal afterwards.
  *
  * Usage: node scripts/login.mjs [--to PATH] [--force]
- *   credentials: DSH_TG_API_ID / DSH_TG_API_HASH, or state/telegram.env
+ *   credentials: the DSH credential store (Plugins page), then DSH_TG_API_ID / DSH_TG_API_HASH,
+ *   then the legacy state/telegram.env
  */
 
 import { createInterface } from 'node:readline/promises'
-import { readFile, mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { TelegramClient } from 'telegram'
 import { StringSession } from 'telegram/sessions/index.js'
 
+import { resolveApiCredentialsForScript } from '../src/credentials.js'
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
 const toIndex = args.indexOf('--to')
 const to = resolve(toIndex >= 0 ? args[toIndex + 1] : join(ROOT, 'state', 'session.txt'))
 
-/** Read TG_API_ID / TG_API_HASH from the environment or the dotenv file. */
-async function credentials() {
-  let values = {}
-  try {
-    const text = await readFile(join(ROOT, 'state', 'telegram.env'), 'utf8')
-    for (const line of text.split('\n')) {
-      const match = /^\s*(TG_API_ID|TG_API_HASH)\s*=\s*(.+?)\s*$/.exec(line)
-      if (match) values[match[1]] = match[2].replace(/^["']|["']$/g, '')
-    }
-  } catch {
-    // The environment is enough.
+/**
+ * Resolve `api_id` / `api_hash` the same way the plugin does: DSH credential store first, then the
+ * environment, then the legacy dotenv.
+ *
+ * @returns {{ apiId: number, apiHash: string }} the credentials.
+ */
+function credentials() {
+  const resolved = resolveApiCredentialsForScript({ projectDir: ROOT })
+  if (!Number.isFinite(resolved.apiId) || typeof resolved.apiHash !== 'string') {
+    throw new Error('缺少 api_id / api_hash：在插件页 Telegram 卡片点「设置 API 凭据」，或设 DSH_TG_API_ID / DSH_TG_API_HASH')
   }
-  const apiId = Number(process.env.DSH_TG_API_ID ?? values.TG_API_ID)
-  const apiHash = process.env.DSH_TG_API_HASH ?? values.TG_API_HASH
-  if (!Number.isFinite(apiId) || !apiHash) {
-    throw new Error('TG_API_ID / TG_API_HASH 缺失：写入状态目录的 telegram.env，或设为环境变量')
-  }
-  return { apiId, apiHash }
+  return { apiId: resolved.apiId, apiHash: resolved.apiHash }
 }
 
-const { apiId, apiHash } = await credentials()
+const { apiId, apiHash } = credentials()
 const session = new StringSession('')
 const client = new TelegramClient(session, apiId, apiHash, { connectionRetries: 3, useWSS: false })
 const rl = createInterface({ input: process.stdin, output: process.stdout })

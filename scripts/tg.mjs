@@ -32,6 +32,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { GramjsTransport } from '../src/transport/gramjs.js'
+import { resolveApiCredentialsForScript } from '../src/credentials.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
@@ -99,10 +100,16 @@ const idArg = flag('id', undefined)
 
 const dotenvPath = process.env.DSH_TG_ENV_FILE ?? join(ROOT, 'state', 'telegram.env')
 const dotenv = await readDotenv(dotenvPath)
+// Same sources the plugin uses, minus the harness context: DSH credential store, then environment,
+// then the legacy dotenv. `DSH_TG_ENV_FILE` pins a specific dotenv when one is being migrated.
+const resolved = resolveApiCredentialsForScript({
+  projectDir: ROOT,
+  ...(process.env.DSH_TG_ENV_FILE === undefined ? {} : { env: { ...process.env, TG_API_ID: dotenv.TG_API_ID, TG_API_HASH: dotenv.TG_API_HASH } }),
+})
 const config = {
   account: 'read',
-  apiId: Number(process.env.DSH_TG_API_ID ?? dotenv.TG_API_ID),
-  apiHash: process.env.DSH_TG_API_HASH ?? dotenv.TG_API_HASH,
+  apiId: process.env.DSH_TG_API_ID === undefined ? resolved.apiId : Number(process.env.DSH_TG_API_ID),
+  apiHash: process.env.DSH_TG_API_HASH ?? resolved.apiHash,
   sessionStringFile: process.env.DSH_TG_SESSION_FILE ?? join(ROOT, 'state', 'session.txt'),
   projectDir: ROOT,
   eventBuffer: 10,

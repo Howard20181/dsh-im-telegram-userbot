@@ -226,8 +226,24 @@ export class GramjsTransport {
    * @returns {Promise<{ me: object|null, error: string, authorized: boolean }>} the session status.
    */
   async start() {
-    if (!Number.isFinite(this.config.apiId) || typeof this.config.apiHash !== 'string' || this.config.apiHash === '') {
-      this.error = '缺少 api_id / api_hash：在 state/telegram.env 写入 TG_API_ID / TG_API_HASH'
+    // Resolved per attempt: credentials saved on the Plugins page reach the next connect without
+    // a plugin restart, and a missing pair reports exactly which entry is absent.
+    if (typeof this.config.resolveCredentials === 'function') {
+      try {
+        const resolved = await this.config.resolveCredentials()
+        this.credentials = resolved
+      } catch (error) {
+        this.error = `读取 api_id / api_hash 失败：${error?.message ?? error}`
+        this.ctx.logger.warn(`[telegram] ${this.error}`)
+        return this.status()
+      }
+    } else {
+      this.credentials = { apiId: this.config.apiId, apiHash: this.config.apiHash, source: 'config' }
+    }
+    const apiId = this.credentials?.apiId
+    const apiHash = this.credentials?.apiHash
+    if (!Number.isFinite(apiId) || typeof apiHash !== 'string' || apiHash === '') {
+      this.error = '缺少 api_id / api_hash：在插件页 Telegram 卡片点「设置 API 凭据」填入'
       this.ctx.logger.warn(`[telegram] ${this.error}`)
       return this.status()
     }
@@ -244,7 +260,7 @@ export class GramjsTransport {
       this.error = '会话文件为空'
       return this.status()
     }
-    this.client = new TelegramClient(new StringSession(stored), this.config.apiId, this.config.apiHash, {
+    this.client = new TelegramClient(new StringSession(stored), apiId, apiHash, {
       connectionRetries: 5,
       useWSS: false,
       autoReconnect: true,

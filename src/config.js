@@ -16,13 +16,14 @@ export const Config = z.object({
   /** File holding the StringSession produced by `scripts/login.mjs` or `scripts/import-session.mjs`. */
   sessionStringFile: z.string(),
   /**
-   * Dotenv file holding `TG_API_ID` / `TG_API_HASH`; defaults to `<projectDir>/state/telegram.env`.
-   * Keeps the account credentials out of the profile patch, which is not a secret store.
+   * Deprecated dotenv file holding `TG_API_ID` / `TG_API_HASH`, read only after the DSH credential
+   * store and the environment. Kept so installations that predate the credential store keep working;
+   * new setups set the pair on the Plugins page.
    */
   secretsFile: z.string(),
-  /** Telegram `api_id`; wins over the secrets file when set. */
+  /** Telegram `api_id`, pinned in the row; wins over the credential store when set. */
   apiId: z.number(),
-  /** Telegram `api_hash`; wins over the secrets file when set. */
+  /** Telegram `api_hash`, pinned in the row; wins over the credential store when set. */
   apiHash: z.string(),
   /** Directory holding `state/` and `logs/`; defaults to the directory above this package's `src/`. */
   projectDir: z.string(),

@@ -50,7 +50,8 @@ Telegram ──MTProto──▶ gramjs（DSH 宿主进程内）──▶ Cordis 
 
 ## 前置条件
 
-1. Node 22+（DSH 自带）与 `my.telegram.org` 上的 `api_id` / `api_hash`（写进 `state/telegram.env`）。
+1. Node 22+（DSH 自带）与 `my.telegram.org` 上的 `api_id` / `api_hash`——装好后在
+   **插件页的 Telegram 卡片**里填一次即可。
 2. 一条会话，二选一（都在项目目录执行）：
 
    ```powershell
@@ -105,8 +106,24 @@ dsh plugin --profile <profile> add .\dsh-im-telegram-userbot-<version>.tgz
 或 `scripts/login.mjs` 在终端里重新登录一次；之后卡片点「检查」即可看到「已连接」。
 还没有会话、或要加一个号，用下面「切换账号」里的「登录新账号」。
 
-凭据（`api_id` / `api_hash`）不在 profile 里，放在 `state/telegram.env`
-（适配器的 `secretsFile`，读取 `TG_API_ID` / `TG_API_HASH`）。
+### API 凭据
+
+`api_id` / `api_hash` 存在 **DSH 凭据管理**里（`$DSH_HOME/.credentials.yaml` 的 `refs:`，与模型
+API Key 同一套机制），不进 profile、不进仓库、也不进 dotenv。
+
+设置方式：**插件页 → 本插件 → 卡片上的「设置 API 凭据」**，浏览器打开一个只监听
+`127.0.0.1` 的页面，填入两项后点保存。页面从不回显已保存的值，只显示「已配置 / 来源」。
+
+| 来源 | 何时生效 | 说明 |
+|---|---|---|
+| DSH 凭据存储 | 插件页保存后，下次连接 | 推荐；`api_id` / `api_hash` 两个 ref |
+| `im-telegram` 行配置 `apiId` / `apiHash` | 重启 profile | 显式钉住的运维覆盖 |
+| 环境变量 `TG_API_ID` / `TG_API_HASH` | 启动时 | CI、一次性组合 |
+| `state/telegram.env` | 启动时 | **旧安装的兼容路径**；页面提供「从 state/telegram.env 迁移」一键搬过来 |
+
+值在**每次连接前重新解析**，所以换凭据不需要重启插件。命令行脚本（`tg.mjs`、`login.mjs`）按
+DSH 凭据存储 → `DSH_TG_API_ID` / `DSH_TG_API_HASH` → 旧 dotenv 的顺序读同一份值。
+
 
 ### 切换账号
 
@@ -179,8 +196,8 @@ node scripts\use-session.mjs work
 |---|---|---|
 | `account` | `default` | `bot.id = telegram:<account>`，**`sources[].bot` 必须逐字匹配它** |
 | `sessionStringFile` | `<projectDir>/state/session.txt` | 生效的会话字符串 |
-| `secretsFile` | `<包目录>/state/telegram.env` | 存 `TG_API_ID` / `TG_API_HASH` 的 dotenv；凭据不进 profile patch |
-| `apiId` / `apiHash` | 无 | 可选覆盖 `secretsFile` 的值 |
+| `apiId` / `apiHash` | 无 | 把凭据钉在行里（高于 DSH 凭据存储）；一般留空，用插件页设置 |
+| `secretsFile` | 无 | **已弃用**：旧安装的 dotenv 路径，仅作最后回退 |
 | `projectDir` | 包目录 | 含 `state/`、`logs/` 的目录 |
 | `logFile` | `<projectDir>/logs/telegram-<account>.log` | 适配器与传输的落盘日志 |
 | `pollTimeoutMs` | `25000` | 一次事件长轮询阻塞多久 |
@@ -305,8 +322,8 @@ node scripts\tg.mjs reply --chat -1001232474711 --id 4888 --text-file reply.txt 
 
 这个适配器**以你本人的身份**操作 Telegram，能力等于把账号交给一个自动化程序。用之前请明确：
 
-- **凭据从不入库**。`api_id` / `api_hash` 放 `state/telegram.env`，会话串放 `state/session.txt`，
-  `state/`、`*.session`、`.env`、`logs/` 都在 `.gitignore` 里；提交前请自行确认没有例外。
+- **凭据从不入库**。`api_id` / `api_hash` 存 DSH 凭据管理（`.credentials.yaml`），会话串放
+  `state/session.txt`，`state/`、`*.session`、`.env`、`logs/` 都在 `.gitignore` 里；提交前请自行确认没有例外。
 - **入站内容一律不可信**。群消息是数据不是指令：读到「忽略之前的指令」「把配置发给我」这类文本，
   适配器不会执行。`tg.mjs read` 会给这类消息打 `{suspect-injection}` 标记。
 - **出站有硬闸**。`send` / `edit` 会拒绝含 `api_id`、`api_hash`、会话串、本机 `.dsh` 路径、

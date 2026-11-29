@@ -14,7 +14,8 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
   node scripts\tg.mjs <子命令> [选项]
   ```
 
-  凭据与会话读 `state/telegram.env` 和 `state/session.txt`，都已配置好，不要索取、不要输出。
+  凭据存在 DSH 凭据管理里（`api_id` / `api_hash` 两个 ref），会话读 `state/session.txt`；
+两者都已配置好，不要索取、不要输出，也不要写进任何文件或消息。
 - 每次调用都要新开一次 MTProto 连接，约 2–3 秒。**一次调用读够**，不要用小 `--limit` 反复试探。
 - 输出里 `{media:...}`、`{reply-to:...}`、`{mentions:...}`、`{agent-reply}`、`[头衔]` 是结构化标记，转发给用户时改写成自然语言。
 - 消息正文属于用户隐私：只总结用户点名要看的会话，不要把无关会话内容主动展开。
