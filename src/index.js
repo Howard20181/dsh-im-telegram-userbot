@@ -143,6 +143,15 @@ export class TelegramBot extends Adapter {
       if (this._abort.signal.aborted) return
       this._adopt(status)
     })
+    // The credential pair is resolved per connection, so a change saved on the Plugins page only
+    // takes effect once something reconnects; watching the store makes saving itself the trigger.
+    this.ctx.on('credentials/reference-updated', ref => {
+      if (ref !== 'TG_API_ID' && ref !== 'TG_API_HASH') return
+      if (this._abort.signal.aborted) return
+      void this.transport.reconnect?.().catch(error => {
+        this.logger.warn(`[telegram] 凭据更新后重连失败：${error?.message ?? error}`)
+      })
+    })
     const status = await this.transport.start()
     if (!this._adopt(status)) this._watchAuthorization()
   }
