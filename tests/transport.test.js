@@ -272,7 +272,7 @@ test('admins carry the rank that identifies a hidden poster', async () => {
         { className: 'ChannelParticipantAdmin', userId: 43, rank: '' },
       ],
       users: [
-        { id: 42, firstName: 'Alex', lastName: 'Wang', username: 'example_user' },
+        { id: 42, firstName: 'Alex', lastName: 'Wang', username: 'bob' },
         { id: 43, firstName: 'Bob' },
       ],
     }),
@@ -281,7 +281,7 @@ test('admins carry the rank that identifies a hidden poster', async () => {
   assert.deepEqual(admins[0], {
     id: 42,
     name: 'Alex Wang',
-    username: 'example_user',
+    username: 'bob',
     rank: '示例头衔',
     anonymous: false,
     creator: true,

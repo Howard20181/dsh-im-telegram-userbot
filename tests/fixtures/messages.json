@@ -10,8 +10,8 @@
       },
       "sender": {
         "id": 1000000001,
-        "name": "DemoUser",
-        "username": "demo_user",
+        "name": "Alice",
+        "username": "alice",
         "isBot": false
       },
       "text": "",
