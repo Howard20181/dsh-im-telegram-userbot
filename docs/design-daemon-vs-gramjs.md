@@ -1,5 +1,7 @@
 # daemon 还是内置 MTProto：与官方连接器形态的对比
 
+> 状态：已实现。默认 	ransport: gramjs，	ransport: daemon 保留为可选实现。验证记录见文末。
+
 本文记录「能不能照 Telegram Web 那样，用纯 JS 的 MTProto 代替 Python daemon」的结论与证据。
 
 ## 1. 官方两条路线
@@ -84,3 +86,11 @@ AUTHORIZED id=1496385201 username=tmpac name=Tmpac
 
 风险点（迁移时要先验证）：论坛话题的 `reply_to` 语义、长消息分片的 HTML 解析回退、大文件流式上传、
 断线重连后的事件补洞（gramjs 没有 Telethon 的 `catch_up`）。
+
+## 5. 实施结果
+
+- 新增 `src/transport/`（`gramjs` / `daemon` 两个实现 + 选择器），适配器只依赖这层接口。
+- 会话迁移 `scripts/import-session.mjs`（Telethon SQLite → StringSession）与登录 `scripts/login.mjs`。
+- 单测 38 项通过（decode / mode / transport / 账号卡片）；真机冒烟（文字、图片、引用回复、删除）通过。
+- desktop profile 实测：插件页账号卡片出现、群内 @ 触发入库与回复，进程里没有 Python daemon。
+- 已知遗留：热更新会短暂挂载两个实例（两份 MTProto 连接），入库按消息键去重，不影响结果。
