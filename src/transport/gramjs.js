@@ -1,10 +1,10 @@
 /**
  * In-process MTProto transport: gramjs holds the user session inside the DSH host process,
- * so there is no second runtime, no HTTP bridge and no daemon to supervise.
+ * so the adapter needs no second runtime and no local HTTP bridge.
  *
- * It produces the *same* JSON shape the Python daemon produced (`{type:'message', message:
+ * It produces the JSON the decoder consumes (`{type:'message', message:
  * {id, date, chat, sender, text, entities, media, replyToId, threadId}}`), so `decode.js`,
- * `mode.js` and every adapter hook stay unchanged; only the transport differs.
+ * `mode.js` and every adapter hook stay unchanged.
  *
  * The session is a gramjs `StringSession` in `state/session.txt`. It can be produced by
  * `scripts/login.mjs`, or imported from an existing Telethon file by
@@ -82,7 +82,7 @@ const TEXT_LIMIT = 4000
 const CAPTION_LIMIT = 1000
 /** How long an uploaded buffer stays available for a retried send. */
 const UPLOAD_TTL_MS = 60 * 60 * 1000
-/** gramjs entity classes → the daemon's entity vocabulary. */
+/** gramjs entity classes → the platform entity vocabulary the decoder reads. */
 const ENTITY_TYPES = {
   MessageEntityBold: 'bold',
   MessageEntityItalic: 'italic',
@@ -104,7 +104,7 @@ const ENTITY_TYPES = {
   MessageEntityCustomEmoji: 'custom_emoji',
 }
 
-/** One refused platform call, with the same `code` vocabulary the daemon used. */
+/** One refused platform call, in the `code` vocabulary the decoder and `classify` read. */
 export class TransportError extends Error {
   /**
    * @param {string} code - `flood_wait`, `forbidden`, `not_found`, `bad_request`, `unavailable`, `platform_error`.
@@ -120,7 +120,7 @@ export class TransportError extends Error {
   }
 }
 
-/** Bounded event ring with a monotonic cursor and long-poll waiters (the daemon's contract). */
+/** Bounded event ring with a monotonic cursor and long-poll waiters. */
 class EventQueue {
   #events = []
   #cursor = 0
@@ -373,7 +373,7 @@ export class GramjsTransport {
   }
 
   /**
-   * The daemon's message JSON, produced from a gramjs `Api.Message`.
+   * The platform message JSON the decoder consumes, produced from a gramjs `Api.Message`.
    *
    * @param {object} message - gramjs message.
    * @returns {Promise<object>} `{id, date, chat, sender, text, entities, media, replyToId?, threadId?}`
@@ -421,7 +421,7 @@ export class GramjsTransport {
     return undefined
   }
 
-  /** Media metadata in the daemon's vocabulary, or null. */
+  /** Media metadata, or null. */
   #media(message) {
     const file = safe(message, 'file')
     let kind
@@ -471,7 +471,7 @@ export class GramjsTransport {
   }
 
   /**
-   * Send text and/or one staged upload, mirroring the daemon's `/v1/send`.
+   * Send text and/or one staged upload.
    *
    * @param {{chatId: number, html?: string, text?: string, replyTo?: number, threadId?: number,
    *   silent?: boolean, mediaToken?: string, mediaKind?: string}} body
@@ -513,7 +513,7 @@ export class GramjsTransport {
     return { chatId: body.chatId, messageId: messageIds[messageIds.length - 1], messageIds, date: Date.now() }
   }
 
-  /** Split a body on line boundaries, as the daemon did. */
+  /** Split a body on line boundaries. */
   #split(text) {
     if (text.length <= TEXT_LIMIT) return [text]
     const parts = []

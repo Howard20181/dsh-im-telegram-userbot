@@ -2,7 +2,7 @@
  * Authorize a Telegram account for the in-process transport and store the session string.
  *
  * Runs the real MTProto login (phone, code, optional two-step password) inside Node, so the
- * adapter needs neither Python nor a daemon afterwards.
+ * adapter needs neither a daemon nor the terminal afterwards.
  *
  * Usage: node scripts/login.mjs [--to PATH] [--force]
  *   credentials: DSH_TG_API_ID / DSH_TG_API_HASH, or state/telegram.env

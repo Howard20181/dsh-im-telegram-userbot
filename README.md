@@ -10,11 +10,9 @@ Telegram ──MTProto──▶ gramjs（DSH 宿主进程内）──▶ Cordis 
 - 一个 Cordis 插件包，`TelegramBot extends Adapter`，与 `dsh-im` 同进程：Satori 元素树解码、`text` mode 的 HTML
   序列化、上传与内部 `satori:` 媒体路由都在这里，其余（mode 选择、降级、分片、重试、回执）由 IM 内核完成。
 - MTProto 由 **gramjs** 在宿主进程里跑（与官方飞书/QQ 适配器同为「进程内实现协议」的形态），**没有第二个进程**。
-- 仍保留一条 `transport: daemon` 的可选实现：Python Telethon 常驻进程 + 127.0.0.1 HTTP，用于需要
-  Telethon 完整行为或 `scripts/login.py` 以外场景的部署。
 
 技术来源是 `C:\dev\repo\tgmcfbot` 的 userbot（`app/userbot.py`、`app/rate_limiter.py`、`app/media.py`、
-`scripts/login_session.py`），移植到 Telethon 1.46。
+`scripts/login_session.py`），改写为 gramjs 实现。
 
 ## 为什么不是 Bot API
 
@@ -34,15 +32,17 @@ Telegram ──MTProto──▶ gramjs（DSH 宿主进程内）──▶ Cordis 
 |---|---|
 | `src/index.js` | Cordis 插件：`TelegramBot`、内部 `/media` 路由、生命周期、`classify` |
 | `src/mode.js` | `text` mode：元素 → `{html, text}` 对，分片，`check` |
-| `src/decode.js` | daemon 消息 JSON → `InboundMessage`（命名空间化 id、实体、媒体、提及、引用） |
+| `src/decode.js` | 平台消息 JSON → `InboundMessage`（命名空间化 id、实体、媒体、提及、引用） |
 | `src/transport/gramjs.js` | 进程内 MTProto：会话、事件流、收发、历史、成员、媒体 |
-| `src/transport/daemon.js` | 可选：daemon 的 HTTP 客户端 |
+| `src/accounts.js` | `state/accounts/` 的账号目录：列表、当前生效、切换 |
+| `src/login-service.js` | 扫码 / 手机号登录状态机（gramjs） |
+| `src/login-server.js` | 登录期间的一次性 `127.0.0.1` 页面 |
 | `src/log.js` | 落盘日志（profile 里排错用） |
 | `src/config.js` | 行配置 schema（Schemastery） |
-| `daemon/` | 可选：Telethon daemon 实现 |
 | `scripts/login.mjs` | 进程内登录并写会话字符串 |
 | `scripts/import-session.mjs` | 从现有 Telethon 会话导入（不用重新登录） |
-| `docs/design.md` | 架构与协议、失败语义、取舍 |
+| `scripts/use-session.mjs` | 命令行切换账号（与卡片等价） |
+| `docs/design.md` | 形态、不变量、失败语义 |
 | `docs/contracts/` | 两侧契约的调研笔记 |
 
 ## 前置条件
@@ -58,10 +58,9 @@ Telegram ──MTProto──▶ gramjs（DSH 宿主进程内）──▶ Cordis 
    node scripts\login.mjs
    ```
 
-3. 只有 `transport: daemon` 才需要 Python 3.11+ 与 `.venv`（`pip install -r daemon\requirements.txt`）；
-   默认的 gramjs 传输不依赖 Python。
+3. DSH 侧已挂载官方 IM 组合包 `@deepseek-ai/dsh-im-bundle`（本适配器只是它下面的一个平台行）。
 
-4. DSH 侧已挂载官方 IM 组合包 `@deepseek-ai/dsh-im-bundle`（本适配器只是它下面的一个平台行）。
+不需要 Python：整个仓库只有 Node 依赖。
 
 ## 安装
 
@@ -94,15 +93,15 @@ dsh plugin --profile <profile> add .\dsh-im-telegram-userbot-<version>.tgz
 ```
 
 装上后这个包在 **插件页** 生成一张账号卡片（`ctx.connectorAccounts`，与企微/钉钉连接器同一套机制）：
-状态、`登录`、`检查`、`取消`，以及登录期间出现的「打开登录页」。
+状态、`登录新账号`、`切换到 …`、`检查`，以及登录期间出现的「打开登录新账号页」。
 
 然后给 `dsh-im` 配上准入规则（见下一节），重启该 profile。
 
 ### 登录
 
-- **gramjs（默认）**：会话就是 `state/session.txt`。用 `scripts/import-session.mjs` 导入现有会话，
-  或 `scripts/login.mjs` 重新登录；之后卡片点「检查」即可看到「已连接」。
-- **daemon**：卡片点「登录」→「打开登录页」，在浏览器里填手机号/验证码/两步密码，全程不碰终端。
+已有会话时，用 `scripts/import-session.mjs` 导入（Telethon SQLite → StringSession，不用重新登录），
+或 `scripts/login.mjs` 在终端里重新登录一次；之后卡片点「检查」即可看到「已连接」。
+还没有会话、或要加一个号，用下面「切换账号」里的「登录新账号」。
 
 凭据（`api_id` / `api_hash`）不在 profile 里，放在 `state/telegram.env`
 （适配器的 `secretsFile`，读取 `TG_API_ID` / `TG_API_HASH`）。
@@ -163,7 +162,6 @@ node scripts\use-session.mjs work
     - id: im-telegram-work
       name: 'dsh-im-telegram-userbot'
       config:
-        transport: gramjs
         account: work
         sessionStringFile: C:\dev\repo\dsh-im-telegram-userbot\state\accounts\work.txt
         projectDir: C:\dev\repo\dsh-im-telegram-userbot
@@ -177,19 +175,13 @@ node scripts\use-session.mjs work
 
 | 键 | 默认 | 说明 |
 |---|---|---|
-| `transport` | `gramjs` | `gramjs` = 宿主进程内 MTProto；`daemon` = Python Telethon + HTTP |
 | `account` | `default` | `bot.id = telegram:<account>`，**`sources[].bot` 必须逐字匹配它** |
-| `sessionStringFile` | `<projectDir>/state/session.txt` | gramjs 会话字符串 |
-| `sessionFile` | 无 | daemon 用的 Telethon SQLite 会话 |
+| `sessionStringFile` | `<projectDir>/state/session.txt` | 生效的会话字符串 |
 | `secretsFile` | `<包目录>/state/telegram.env` | 存 `TG_API_ID` / `TG_API_HASH` 的 dotenv；凭据不进 profile patch |
 | `apiId` / `apiHash` | 无 | 可选覆盖 `secretsFile` 的值 |
-| `python` | 无 | daemon 传输的解释器 |
-| `projectDir` | 包目录 | 含 `daemon/`、`state/` 的目录 |
+| `projectDir` | 包目录 | 含 `state/`、`logs/` 的目录 |
 | `logFile` | `<projectDir>/logs/telegram-<account>.log` | 适配器与传输的落盘日志 |
-| `mediaDir` | 会话同目录 `media/` | daemon 的上传暂存 |
-| `host` / `port` / `token` / `autostart` | — | 仅 daemon 传输使用 |
-| `requestTimeoutMs` / `pollTimeoutMs` | `30000` / `25000` | 单请求超时 / 长轮询时长 |
-| `perChatRate` / `globalRate` | `1` / `5` | 每秒令牌数（每群 / 全账号） |
+| `pollTimeoutMs` | `25000` | 一次事件长轮询阻塞多久 |
 | `eventBuffer` | `2000` | 事件环大小，断线重连的补洞窗口 |
 | `debug` | `false` | 打印每条入站事件 |
 

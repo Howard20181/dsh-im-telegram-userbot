@@ -5,10 +5,10 @@
  * status line, buttons that start Host operations, and the authorization page an operation is
  * waiting for. `ctx.connectorAccounts` is that registry and needs no browser code from us.
  *
- * The buttons are: `检查` (re-read the session), one `切换到 <名字>` per prepared account in
- * `state/accounts/`, and — with the daemon transport — `登录`, which opens the daemon's local
- * authorization page. Switching copies the chosen session over the active file; the transport
- * notices and reconnects, so the card is the whole account UI.
+ * The buttons are: `检查` (re-read the session), `登录新账号` (opens a loopback page that signs
+ * a new account in), and one `切换到 <名字>` per prepared account in `state/accounts/`.
+ * Switching copies the chosen session over the active file; the transport notices and
+ * reconnects, so the card is the whole account UI.
  *
  * @module dsh-im-telegram-userbot/account
  */
@@ -31,7 +31,7 @@ const COPY = {
 }
 
 /** Operation ids that are not one account switch. */
-const FIXED_KINDS = new Set(['check', 'connect', 'login'])
+const FIXED_KINDS = new Set(['check', 'login'])
 
 /** The operation kind for switching to one account. */
 const switchKind = name => `switch:${name}`
@@ -56,7 +56,6 @@ export function registerAccount(bot) {
       dispose?.()
       const operations = [{ kind: 'check', notice: text('状态已刷新', 'Status refreshed') }]
       if (source.canSignInNewAccount()) operations.push({ kind: 'login', notice: text('新账号已登录', 'New account signed in') })
-      if (source.canLogin()) operations.push({ kind: 'connect', notice: text('已连接 Telegram', 'Telegram connected') })
       for (const account of source.accounts()) {
         if (!account.active) operations.push({ kind: switchKind(account.name), notice: text(`已切换到 ${account.name}`, `Switched to ${account.name}`) })
       }
@@ -99,8 +98,8 @@ export function registerAccount(bot) {
  * @returns {object} a `ConnectorAccountSource` plus the catalog reads the registration needs.
  */
 function createSource(bot, catalog, onCatalogChange) {
-  /** @type {{ me: object|null, operation: object|null, result: object|null, error: string, accounts: object[], canLogin: boolean }} */
-  let state = { me: null, operation: null, result: null, error: '', accounts: [], canLogin: false }
+  /** @type {{ me: object|null, operation: object|null, result: object|null, error: string, accounts: object[] }} */
+  let state = { me: null, operation: null, result: null, error: '', accounts: [] }
   const listeners = new Set()
   let sequence = 0
   /** Started on the first `login` operation; it lives with the plugin, not the process. */
@@ -141,7 +140,6 @@ function createSource(bot, catalog, onCatalogChange) {
     }
     publish({
       accounts,
-      canLogin: bot.transport.loginUrl() !== null,
       me: status.me,
       error: status.error,
     })
@@ -172,34 +170,6 @@ function createSource(bot, catalog, onCatalogChange) {
       if (next?.me !== null && next?.me !== undefined) break
     }
     settle(switchKind(name), 'succeeded')
-  }
-
-  /** Follow a login started on the daemon until the browser page settles it. */
-  const followLogin = async id => {
-    for (;;) {
-      await new Promise(resolve => setTimeout(resolve, 2000))
-      if (state.operation?.id !== id) return
-      let answer
-      try {
-        answer = await bot.transport.loginState()
-      } catch (error) {
-        publish({ error: error?.message ?? String(error) })
-        continue
-      }
-      if (answer.state === 'authorized') {
-        const next = await readStatus().catch(() => ({ me: null, error: '读取会话状态失败' }))
-        publish({ me: next.me, error: '' })
-        if (next.me !== null) bot._adopt({ me: next.me })
-        settle('connect', 'succeeded')
-        return
-      }
-      if (answer.state === 'failed') {
-        publish({ error: answer.error || '登录失败' })
-        settle('connect', 'failed', text(answer.error || '登录失败', answer.error || 'Login failed'))
-        return
-      }
-      if (answer.error) publish({ error: answer.error })
-    }
   }
 
   /** Sign a *new* account in through the loopback page, then add it to the catalog. */
@@ -280,28 +250,13 @@ function createSource(bot, catalog, onCatalogChange) {
         })
         return id
       }
-      const url = bot.transport.loginUrl()
-      if (url === null) {
-        // The in-process transport has no browser page: the session file is the authorization.
-        publish({ error: '在项目的 state/accounts/ 放好会话文件，然后用「切换到 …」；新增账号用 node scripts/login.mjs' })
-        settle('connect', 'failed', text('需要会话文件：node scripts/login.mjs', 'A session file is required: node scripts/login.mjs'))
-        return id
-      }
-      publish({ operation: { id, kind, phase: 'connecting', cancellable: true, authorizationUrl: url }, error: '' })
-      void followLogin(id)
-      return id
+      throw new Error(`telegram: unknown page operation ${kind}`)
     },
     cancel: async id => {
       if (state.operation?.id !== id) return
-      const kind = state.operation.kind
-      if (kind === 'login') {
-        await loginService?.reset().catch(() => {})
-        await loginServer?.stop().catch(() => {})
-        settle('login', 'cancelled')
-        return
-      }
-      await bot.transport.cancelLogin().catch(() => {})
-      settle('connect', 'cancelled')
+      await loginService?.reset().catch(() => {})
+      await loginServer?.stop().catch(() => {})
+      settle('login', 'cancelled')
     },
   }
 }
@@ -320,13 +275,7 @@ export function present(view) {
   const buttons = []
   if (busy) {
     if (operation.authorizationUrl !== undefined) {
-      buttons.push({
-        label: operation.kind === 'login'
-          ? text('打开登录新账号页', 'Open new-account page')
-          : text('打开登录页', 'Open sign-in page'),
-        command: { kind: 'open' },
-        variant: 'primary',
-      })
+      buttons.push({ label: text('打开登录新账号页', 'Open new-account page'), command: { kind: 'open' }, variant: 'primary' })
     }
     if (operation.cancellable) buttons.push({ label: text('取消', 'Cancel'), command: { kind: 'cancel' } })
   } else {
@@ -344,9 +293,6 @@ export function present(view) {
         ...(connected || account.canSignInNewAccount ? {} : { variant: 'primary' }),
       })
     }
-    if (!connected && account.canLogin) {
-      buttons.push({ label: text('登录', 'Sign in'), command: { kind: 'start', operation: 'connect' }, variant: 'primary' })
-    }
     buttons.push({ label: text('检查', 'Check'), command: { kind: 'start', operation: 'check' } })
   }
   const phase = busy
@@ -358,7 +304,7 @@ export function present(view) {
       ? text(`正在切换到 ${operation.kind.slice('switch:'.length)}`, `Switching to ${operation.kind.slice('switch:'.length)}`)
       : operation.kind === 'login'
         ? text('等待在浏览器里登录新账号', 'Waiting for the new account in the browser')
-        : operation.kind === 'connect' ? text('等待浏览器登录', 'Waiting for the browser sign-in') : text('检查中', 'Checking'))
+        : text('检查中', 'Checking'))
     : connected ? text(`已连接 ${who}`, `Connected as ${who}`) : text('未登录', 'Not signed in')
   const notes = []
   if (connected && account.me.username) notes.push({ text: text(`@${account.me.username}`, `@${account.me.username}`) })

@@ -1,22 +1,22 @@
 /**
- * Capture daemon JSON as a test fixture.
+ * Capture platform JSON as a test fixture.
  *
- * Starts the daemon through the adapter's own supervisor, reads one page of platform
- * history, and writes it to `tests/fixtures/messages.json`. Run it when the decode tests
- * need a payload recorded from the real Telegram API.
+ * Connects the transport, reads one page of platform history, and writes it to
+ * `tests/fixtures/messages.json`. Run it when the decode tests need a payload recorded from the
+ * real Telegram API.
  *
  * Usage:
  *   node scripts/capture-fixtures.mjs [--chat -1001234567890] [--limit 20]
  *
- * Environment: `DSH_TG_SESSION`, `DSH_TG_PYTHON`, `DSH_TG_API_ID`, `DSH_TG_API_HASH`.
+ * Environment: `DSH_TG_API_ID`, `DSH_TG_API_HASH` (or `DSH_TG_ENV_FILE`).
  */
 
 import assert from 'node:assert/strict'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { DaemonClient } from '../src/daemon.js'
+import { GramjsTransport } from '../src/transport/gramjs.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
@@ -25,40 +25,44 @@ const limitFlag = args.indexOf('--limit')
 const chatId = Number(chatFlag >= 0 ? args[chatFlag + 1] : '-1004449790609')
 const limit = Number(limitFlag >= 0 ? args[limitFlag + 1] : 20)
 
+/** Read `KEY=VALUE` lines without printing the values. */
+async function readDotenv(path) {
+  const values = {}
+  const text = await readFile(path, 'utf8').catch(() => '')
+  for (const line of text.split('\n')) {
+    const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s*$/.exec(line)
+    if (match) values[match[1]] = match[2].replace(/^["']|["']$/g, '')
+  }
+  return values
+}
+
+const dotenv = process.env.DSH_TG_ENV_FILE === undefined
+  ? {}
+  : await readDotenv(process.env.DSH_TG_ENV_FILE)
 const config = {
   account: 'fixture',
-  sessionFile: process.env.DSH_TG_SESSION,
-  apiId: Number(process.env.DSH_TG_API_ID),
-  apiHash: process.env.DSH_TG_API_HASH,
-  python: process.env.DSH_TG_PYTHON ?? join(ROOT, '.venv', 'Scripts', 'python.exe'),
+  sessionStringFile: join(ROOT, 'state', 'session.txt'),
+  apiId: Number(process.env.DSH_TG_API_ID ?? dotenv.TG_API_ID),
+  apiHash: process.env.DSH_TG_API_HASH ?? dotenv.TG_API_HASH,
   projectDir: ROOT,
-  logFile: join(ROOT, 'logs', 'fixtures-daemon.log'),
-  mediaDir: join(ROOT, 'state', 'media'),
-  host: '127.0.0.1',
-  port: 0,
-  token: undefined,
-  autostart: true,
-  requestTimeoutMs: 30000,
   pollTimeoutMs: 5000,
-  perChatRate: 1,
-  globalRate: 5,
   eventBuffer: 100,
-  debug: false,
 }
-assert.ok(config.sessionFile, 'DSH_TG_SESSION is required')
+assert.ok(Number.isFinite(config.apiId), 'DSH_TG_API_ID is required')
 assert.ok(Number.isFinite(chatId), 'chatId must be numeric')
 
 const logger = { info: console.log, warn: console.warn, error: console.error, debug: () => {} }
-const client = new DaemonClient(config, { logger })
+const transport = new GramjsTransport(config, { logger })
 try {
-  const status = await client.start()
-  console.log(`daemon up, account ${status.me?.id}`)
-  const page = await client.messages({ chatId, limit })
+  const status = await transport.start()
+  assert.ok(status.me !== null, status.error || 'the session is not authorized')
+  console.log(`connected as ${status.me.id}`)
+  const page = await transport.messages({ chatId, limit })
   const text = `${JSON.stringify(page, null, 2)}\n`
   const target = join(ROOT, 'tests', 'fixtures', 'messages.json')
   await mkdir(dirname(target), { recursive: true })
   await writeFile(target, text, 'utf8')
   console.log(`wrote ${page.messages.length} messages to ${target}`)
 } finally {
-  await client.shutdown()
+  await transport.stop()
 }

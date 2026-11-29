@@ -22,7 +22,7 @@ function flatten(node, out = []) {
 const types = tree => flatten(tree).map(node => node.type)
 const textOf = tree => toText(tree)
 
-/** One daemon message: a private chat, plain text, no media. */
+/** One platform message: a private chat, plain text, no media. */
 function described(overrides = {}) {
   return {
     id: 7,
