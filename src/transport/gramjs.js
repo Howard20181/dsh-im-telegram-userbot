@@ -1,0 +1,569 @@
+/**
+ * In-process MTProto transport: gramjs holds the user session inside the DSH host process,
+ * so there is no second runtime, no HTTP bridge and no daemon to supervise.
+ *
+ * It produces the *same* JSON shape the Python daemon produced (`{type:'message', message:
+ * {id, date, chat, sender, text, entities, media, replyToId, threadId}}`), so `decode.js`,
+ * `mode.js` and every adapter hook stay unchanged; only the transport differs.
+ *
+ * The session is a gramjs `StringSession` in `state/session.txt`. It can be produced by
+ * `scripts/login.mjs`, or imported from an existing Telethon file by
+ * `scripts/import-session.mjs` (gramjs' decoder accepts Telethon's session layout, so no
+ * re-login is needed).
+ *
+ * @module dsh-im-telegram-userbot/transport/gramjs
+ */
+
+import { randomBytes } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+
+import { Api, TelegramClient } from 'telegram'
+import { CustomFile } from 'telegram/client/uploads.js'
+import { NewMessage } from 'telegram/events/index.js'
+import { StringSession } from 'telegram/sessions/index.js'
+
+/**
+ * Plain number of an id gramjs may hand out as a number, a `BigInt`, or a `big-integer` object.
+ *
+ * @param {unknown} value - the id or size.
+ * @returns {number|undefined} the number, or undefined when the value carries none.
+ */
+function num(value) {
+  if (value === undefined || value === null) return undefined
+  if (typeof value === 'number') return value
+  if (typeof value === 'bigint') return Number(value)
+  if (typeof value?.toJSNumber === 'function') return value.toJSNumber()
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : undefined
+}
+
+/**
+ * Telegram's marked chat id of a peer: users `+id`, small groups `-id`, channels and
+ * supergroups `-100<channelId>`. Computed here (not via gramjs) so the description depends
+ * only on the peer's fields.
+ *
+ * @param {object} peer - gramjs `PeerUser` / `PeerChat` / `PeerChannel`.
+ * @returns {number|undefined} the marked id.
+ */
+function peerId(peer) {
+  if (peer === undefined || peer === null) return undefined
+  const user = num(peer.userId)
+  if (user !== undefined) return user
+  const chat = num(peer.chatId)
+  if (chat !== undefined) return -chat
+  const channel = num(peer.channelId)
+  if (channel !== undefined) return Number(-1000000000000n - BigInt(channel))
+  return undefined
+}
+
+/** One Telegram text message carries 4096 characters; `send` splits above this. */
+const TEXT_LIMIT = 4000
+/** Caption limit of one media message. */
+const CAPTION_LIMIT = 1000
+/** How long an uploaded buffer stays available for a retried send. */
+const UPLOAD_TTL_MS = 60 * 60 * 1000
+/** gramjs entity classes → the daemon's entity vocabulary. */
+const ENTITY_TYPES = {
+  MessageEntityBold: 'bold',
+  MessageEntityItalic: 'italic',
+  MessageEntityUnderline: 'underline',
+  MessageEntityStrike: 'strike',
+  MessageEntityCode: 'code',
+  MessageEntityPre: 'pre',
+  MessageEntitySpoiler: 'spoiler',
+  MessageEntityBlockquote: 'blockquote',
+  MessageEntityMention: 'mention',
+  MessageEntityMentionName: 'text_mention',
+  MessageEntityHashtag: 'hashtag',
+  MessageEntityBotCommand: 'bot_command',
+  MessageEntityUrl: 'url',
+  MessageEntityTextUrl: 'text_link',
+  MessageEntityEmail: 'email',
+  MessageEntityPhone: 'phone',
+  MessageEntityCashtag: 'cashtag',
+  MessageEntityCustomEmoji: 'custom_emoji',
+}
+
+/** One refused platform call, with the same `code` vocabulary the daemon used. */
+export class TransportError extends Error {
+  /**
+   * @param {string} code - `flood_wait`, `forbidden`, `not_found`, `bad_request`, `unavailable`, `platform_error`.
+   * @param {string} message - platform or transport detail.
+   * @param {{ retryAfterMs?: number, sent?: boolean }} [details] - `sent` marks an unknown outcome.
+   */
+  constructor(code, message, details = {}) {
+    super(message)
+    this.name = 'TransportError'
+    this.code = code
+    this.retryAfterMs = details.retryAfterMs
+    this.sent = details.sent ?? false
+  }
+}
+
+/** Bounded event ring with a monotonic cursor and long-poll waiters (the daemon's contract). */
+class EventQueue {
+  #events = []
+  #cursor = 0
+  #waiters = new Set()
+  #limit
+
+  constructor(limit) {
+    this.#limit = Math.max(limit, 1)
+  }
+
+  get cursor() {
+    return this.#cursor
+  }
+
+  publish(event) {
+    this.#cursor += 1
+    this.#events.push({ ...event, cursor: this.#cursor })
+    if (this.#events.length > this.#limit) this.#events.shift()
+    for (const waiter of this.#waiters) waiter()
+    this.#waiters.clear()
+  }
+
+  since(after) {
+    return this.#events.filter(event => event.cursor > after)
+  }
+
+  async wait(after, timeoutMs) {
+    const deadline = Date.now() + timeoutMs
+    while (this.since(after).length === 0) {
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) break
+      await new Promise(resolve => {
+        let timer
+        const done = () => { clearTimeout(timer); this.#waiters.delete(done); resolve() }
+        timer = setTimeout(done, remaining)
+        this.#waiters.add(done)
+      })
+    }
+    const events = this.since(after)
+    const cursor = events.length > 0 ? events[events.length - 1].cursor : Math.max(after, this.#cursor)
+    const oldest = this.#events.length > 0 ? this.#events[0].cursor : this.#cursor
+    return { cursor, events, gap: after !== 0 && after < oldest - 1 }
+  }
+}
+
+/** gramjs MTProto transport: one client in the host process. */
+export class GramjsTransport {
+  /**
+   * @param {object} config - resolved adapter configuration.
+   * @param {object} ctx - plugin context, for the logger.
+   */
+  constructor(config, ctx) {
+    this.config = config
+    this.ctx = ctx
+    this.queue = new EventQueue(config.eventBuffer ?? 2000)
+    this.client = null
+    this.me = null
+    this.error = ''
+    this.entities = new Map()
+    this.uploads = new Map()
+    this.handler = null
+  }
+
+  /** The account identity, in the shape every transport reports. */
+  #me() {
+    if (this.me === null) return null
+    const name = [this.me.firstName, this.me.lastName].filter(Boolean).join(' ') || this.me.username || String(this.me.id)
+    return {
+      id: num(this.me.id),
+      username: this.me.username ?? '',
+      firstName: this.me.firstName ?? '',
+      lastName: this.me.lastName ?? '',
+      name,
+    }
+  }
+
+  /**
+   * Connect the stored session.
+   *
+   * @returns {Promise<{ me: object|null, error: string, authorized: boolean }>} the session status.
+   */
+  async start() {
+    if (!Number.isFinite(this.config.apiId) || typeof this.config.apiHash !== 'string' || this.config.apiHash === '') {
+      this.error = '缺少 api_id / api_hash：在 state/telegram.env 写入 TG_API_ID / TG_API_HASH'
+      this.ctx.logger.warn(`[telegram] ${this.error}`)
+      return this.status()
+    }
+    const path = this.config.sessionStringFile
+    let stored = ''
+    try {
+      stored = (await readFile(path, 'utf8')).trim()
+    } catch {
+      this.error = `未找到会话文件 ${path}：先运行 scripts/login.mjs 或 scripts/import-session.mjs`
+      this.ctx.logger.warn(`[telegram] ${this.error}`)
+      return this.status()
+    }
+    if (stored === '') {
+      this.error = '会话文件为空'
+      return this.status()
+    }
+    this.client = new TelegramClient(new StringSession(stored), this.config.apiId, this.config.apiHash, {
+      connectionRetries: 5,
+      useWSS: false,
+      autoReconnect: true,
+    })
+    try {
+      await this.client.connect()
+      this.me = await this.client.getMe()
+    } catch (error) {
+      this.error = `连接 Telegram 失败：${error?.message ?? error}`
+      this.ctx.logger.warn(`[telegram] ${this.error}`)
+      return this.status()
+    }
+    this.handler = event => { void this.handleEvent(event) }
+    this.client.addEventHandler(this.handler, new NewMessage({ incoming: true }))
+    this.error = ''
+    this.ctx.logger.info(`[telegram] connected as ${this.#me().id} (@${this.#me().username || '-'})`)
+    return this.status()
+  }
+
+  /** Drop the client and its handler. */
+  async stop() {
+    const client = this.client
+    this.client = null
+    this.me = null
+    if (client !== null) {
+      if (this.handler !== null) client.removeEventHandler(this.handler, new NewMessage({}))
+      // `destroy` also ends the internal ping loop; `disconnect` alone leaves it running and
+      // it reports a TIMEOUT to the console long after the plugin is gone.
+      await (client.destroy?.() ?? client.disconnect()).catch(() => {})
+    }
+  }
+
+  /** @returns {{ me: object|null, error: string, authorized: boolean }} */
+  status() {
+    return { me: this.#me(), error: this.error, authorized: this.me !== null }
+  }
+
+  /** No browser page in this transport: the session file is the authorization. */
+  loginUrl() {
+    return null
+  }
+
+  /** The card reads this to explain what to do when no session exists. */
+  async loginState() {
+    return { state: this.me === null ? 'idle' : 'authorized', error: this.error, me: this.#me() }
+  }
+
+  /** Nothing to cancel: there is no login conversation in this transport. */
+  async cancelLogin() {
+    return { state: 'idle' }
+  }
+
+  /**
+   * Long-poll the inbound ring.
+   *
+   * @param {number} after - last handled cursor.
+   * @param {number} timeoutMs - how long to block.
+   * @returns {Promise<{ cursor: number, events: object[], gap: boolean }>}
+   */
+  async events(after, timeoutMs) {
+    return this.queue.wait(after, timeoutMs)
+  }
+
+  // -- inbound ---------------------------------------------------------------------------------------------
+
+  /**
+   * Handle one gramjs event envelope: `event.message` is the platform message.
+   *
+   * @param {{ message?: object }} event - the envelope gramjs hands to a listener.
+   * @returns {Promise<void>} resolves once the message is on the ring.
+   */
+  async handleEvent(event) {
+    await this.#publish(event?.message)
+  }
+
+  /** Describe one inbound message and publish it on the ring. */
+  async #publish(message) {
+    if (message === undefined || message === null) return
+    try {
+      this.queue.publish({ type: 'message', message: await this.describe(message) })
+    } catch (error) {
+      this.ctx.logger.warn(`[telegram] cannot describe an inbound message: ${error?.message ?? error}`)
+    }
+  }
+
+  /**
+   * The daemon's message JSON, produced from a gramjs `Api.Message`.
+   *
+   * @param {object} message - gramjs message.
+   * @returns {Promise<object>} `{id, date, chat, sender, text, entities, media, replyToId?, threadId?}`
+   */
+  async describe(message) {
+    const chatId = peerId(message.peerId)
+    const chat = await this.#entity(message.peerId)
+    const sender = message.senderId === undefined ? null : await this.#entity(message.senderId)
+    const described = {
+      id: num(message.id),
+      date: (num(message.date) ?? 0) * 1000,
+      chat: {
+        id: chatId,
+        kind: chat?.className === 'User' ? 'user' : chat?.className === 'Channel' ? 'channel' : 'group',
+        title: chat?.title ?? (chat ? [chat.firstName, chat.lastName].filter(Boolean).join(' ') : String(chatId)),
+      },
+      sender: {
+        id: num(sender?.id) ?? peerId(message.senderId) ?? chatId,
+        name: sender?.title ?? ([sender?.firstName, sender?.lastName].filter(Boolean).join(' ') || String(chatId)),
+        username: sender?.username ?? '',
+        isBot: Boolean(sender?.bot),
+      },
+      text: message.text ?? '',
+      entities: (message.entities ?? []).map(entity => {
+        const type = ENTITY_TYPES[entity.className]
+        const item = { type, offset: entity.offset, length: entity.length }
+        if (entity.userId !== undefined) item.userId = num(entity.userId)
+        if (entity.url !== undefined) item.url = entity.url
+        return item
+      }).filter(entity => entity.type !== undefined),
+      media: this.#media(message),
+    }
+    if (message.replyToMsgId !== undefined) described.replyToId = num(message.replyToMsgId)
+    const threadId = this.#threadId(message)
+    if (threadId !== undefined) described.threadId = threadId
+    return described
+  }
+
+  /** Topic placement id of a forum message, when it has one. */
+  #threadId(message) {
+    const header = message.replyTo
+    if (header === undefined || header === null) return undefined
+    if (header.replyToTopId !== undefined) return num(header.replyToTopId)
+    if (header.forumTopic === true && header.replyToMsgId !== undefined) return num(header.replyToMsgId)
+    return undefined
+  }
+
+  /** Media metadata in the daemon's vocabulary, or null. */
+  #media(message) {
+    const file = message.file
+    let kind
+    if (message.photo !== undefined) kind = 'photo'
+    else if (message.sticker !== undefined) kind = 'sticker'
+    else if (message.gif !== undefined) kind = 'animation'
+    else if (message.videoNote !== undefined) kind = 'video_note'
+    else if (message.video !== undefined) kind = 'video'
+    else if (message.voice !== undefined) kind = 'voice'
+    else if (message.audio !== undefined) kind = 'audio'
+    else if (message.document !== undefined) kind = 'document'
+    else return null
+    const media = { kind }
+    for (const [key, value] of [
+      ['name', file?.name], ['mime', file?.mimeType], ['size', file?.size],
+      ['width', file?.width], ['height', file?.height], ['duration', file?.duration],
+    ]) {
+      if (value !== undefined && value !== null && value !== 0) media[key] = value
+    }
+    return media
+  }
+
+  /** Cached entity lookup; a failed lookup is `null`, never an exception. */
+  async #entity(peer) {
+    if (peer === undefined || peer === null) return null
+    // Key by the marked id: two different peers stringify to the same `[object Object]`.
+    const key = String(peerId(peer) ?? peer)
+    if (this.entities.has(key)) return this.entities.get(key)
+    try {
+      const entity = await this.client.getEntity(peer)
+      this.entities.set(key, entity)
+      return entity
+    } catch {
+      return null
+    }
+  }
+
+  // -- outbound --------------------------------------------------------------------------------------------
+
+  /** @param {number|string} chatId */
+  async #input(chatId) {
+    try {
+      return await this.client.getInputEntity(chatId)
+    } catch (error) {
+      throw new TransportError('bad_request', `无法解析会话 ${chatId}：${error?.message ?? error}`)
+    }
+  }
+
+  /**
+   * Send text and/or one staged upload, mirroring the daemon's `/v1/send`.
+   *
+   * @param {{chatId: number, html?: string, text?: string, replyTo?: number, threadId?: number,
+   *   silent?: boolean, mediaToken?: string, mediaKind?: string}} body
+   * @returns {Promise<{chatId: number, messageId: number, messageIds: number[], date: number}>}
+   */
+  async send(body) {
+    const entity = await this.#input(body.chatId)
+    const replyTo = body.replyTo
+    const topMsgId = body.threadId !== undefined && body.threadId !== body.replyTo ? body.threadId : undefined
+    const messageIds = []
+    const staged = body.mediaToken === undefined ? null : this.#staged(body.mediaToken)
+    if (staged !== null) {
+      const caption = (body.html || body.text || '').slice(0, CAPTION_LIMIT)
+      const sent = await this.#call(() => this.client.sendFile(entity, {
+        file: new CustomFile(staged.name ?? 'file.bin', staged.data.length, '', staged.data),
+        caption: caption || undefined,
+        parseMode: body.html ? 'html' : undefined,
+        replyTo,
+        topMsgId,
+        silent: Boolean(body.silent),
+        forceDocument: !['photo', 'video', 'animation'].includes(body.mediaKind ?? 'document'),
+      }))
+      messageIds.push(num(sent.id))
+    } else {
+      const parts = this.#split(body.html || body.text || '')
+      for (const [index, part] of parts.entries()) {
+        const sent = await this.#call(() => this.client.sendMessage(entity, {
+          message: part,
+          parseMode: body.html ? 'html' : undefined,
+          replyTo: index === 0 ? replyTo : undefined,
+          topMsgId,
+          silent: Boolean(body.silent),
+          linkPreview: body.linkPreview !== false,
+        }))
+        messageIds.push(num(sent.id))
+      }
+    }
+    if (messageIds.length === 0) throw new TransportError('platform_error', '没有发送任何消息')
+    return { chatId: body.chatId, messageId: messageIds[messageIds.length - 1], messageIds, date: Date.now() }
+  }
+
+  /** Split a body on line boundaries, as the daemon did. */
+  #split(text) {
+    if (text.length <= TEXT_LIMIT) return [text]
+    const parts = []
+    let rest = text
+    while (rest.length > TEXT_LIMIT) {
+      let cut = rest.lastIndexOf('\n', TEXT_LIMIT)
+      if (cut <= 0) cut = TEXT_LIMIT
+      parts.push(rest.slice(0, cut))
+      rest = rest.slice(cut).replace(/^\n+/, '')
+    }
+    if (rest !== '') parts.push(rest)
+    return parts.length === 0 ? [''] : parts
+  }
+
+  /** Stage resource bytes for one later `send`. */
+  async upload(data, meta = {}) {
+    const token = randomBytes(12).toString('hex')
+    this.uploads.set(token, { data, name: meta.name, mime: meta.mime, at: Date.now() })
+    for (const [key, staged] of this.uploads) {
+      if (Date.now() - staged.at > UPLOAD_TTL_MS) this.uploads.delete(key)
+    }
+    return { token, name: meta.name, mime: meta.mime, size: data.length }
+  }
+
+  /** The staged upload behind a token. */
+  #staged(token) {
+    const staged = this.uploads.get(token)
+    if (staged === undefined) throw new TransportError('not_found', `unknown upload token ${token}`)
+    return staged
+  }
+
+  /** Revoke messages for everyone. */
+  async delete(body) {
+    const entity = await this.#input(body.chatId)
+    const result = await this.#call(() => this.client.deleteMessages(entity, body.messageIds, { revoke: true }))
+    const deleted = Array.isArray(result)
+      ? result.reduce((total, item) => total + Number(item?.ptsCount ?? item?.pts_count ?? 0), 0)
+      : 0
+    return { deleted: deleted || body.messageIds.length }
+  }
+
+  /** One page of history, oldest first when `afterId` is given. */
+  async messages(query) {
+    const entity = await this.#input(query.chatId)
+    const params = { limit: query.limit ?? 50 }
+    if (query.beforeId !== undefined) params.maxId = query.beforeId
+    if (query.afterId !== undefined) {
+      params.minId = query.afterId
+      params.reverse = true
+    }
+    const page = await this.#call(() => this.client.getMessages(entity, params))
+    const described = await Promise.all(page.filter(Boolean).map(message => this.describe(message)))
+    described.sort((left, right) => left.id - right.id)
+    return { messages: described, hasMore: described.length >= (query.limit ?? 50) }
+  }
+
+  /** One message, described like an event. */
+  async message(query) {
+    const entity = await this.#input(query.chatId)
+    const page = await this.#call(() => this.client.getMessages(entity, { ids: [query.messageId] }))
+    const found = page.find(Boolean)
+    if (found === undefined) throw new TransportError('not_found', `找不到消息 ${query.messageId}`)
+    return { message: await this.describe(found) }
+  }
+
+  /** One page of chat members. */
+  async members(query) {
+    const entity = await this.#input(query.chatId)
+    const users = await this.#call(() => this.client.getParticipants(entity, {
+      limit: query.limit ?? 200,
+      offset: query.offset ?? 0,
+    }))
+    const members = users.map(user => ({
+      id: num(user.id),
+      name: [user.firstName, user.lastName].filter(Boolean).join(' ') || String(user.id),
+      username: user.username ?? '',
+      isBot: Boolean(user.bot),
+    }))
+    const total = num(users.total) ?? members.length
+    const nextOffset = (query.offset ?? 0) + members.length
+    return { members, total, next: nextOffset < total ? nextOffset : null }
+  }
+
+  /** Stream one message's bytes as a web `Response`. */
+  async media(query, signal) {
+    const entity = await this.#input(query.chatId)
+    const page = await this.client.getMessages(entity, { ids: [query.messageId] })
+    const message = page.find(Boolean)
+    if (message === undefined || message.media === undefined) {
+      throw new TransportError('not_found', `消息 ${query.messageId} 没有媒体`)
+    }
+    const file = message.file ?? {}
+    const chunks = this.client.iterDownload({ file: message.media, requestSize: 512 * 1024 })
+    const iterator = chunks[Symbol.asyncIterator]()
+    const body = new ReadableStream({
+      async pull(controller) {
+        const next = await iterator.next()
+        if (next.done) { controller.close(); return }
+        controller.enqueue(new Uint8Array(next.value))
+      },
+      cancel() { void iterator.return?.() },
+    })
+    const headers = {
+      'content-type': file.mimeType ?? 'application/octet-stream',
+      'cache-control': 'no-store',
+      ...(file.size === undefined ? {} : { 'content-length': String(file.size) }),
+    }
+    return new Response(body, { status: 200, headers })
+  }
+
+  // -- error mapping ---------------------------------------------------------------------------------------
+
+  /** Run one platform call, mapping Telegram's errors onto the transport vocabulary. */
+  async #call(operation) {
+    try {
+      return await operation()
+    } catch (error) {
+      const seconds = Number(error?.seconds ?? error?.errorMessage?.match?.(/FLOOD_WAIT_(\d+)/)?.[1] ?? 0)
+      if (seconds > 0 || error?.className === 'FloodWaitError' || String(error?.errorMessage ?? '').includes('FLOOD')) {
+        throw new TransportError('flood_wait', `Telegram 要求等待 ${seconds || 1}s`, { retryAfterMs: Math.max(seconds, 1) * 1000 })
+      }
+      const code = String(error?.errorMessage ?? error?.message ?? '')
+      if (/CHAT_WRITE_FORBIDDEN|CHAT_ADMIN_REQUIRED|CHANNEL_PRIVATE|USER_BANNED/.test(code)) {
+        throw new TransportError('forbidden', code)
+      }
+      if (/MESSAGE_ID_INVALID|MESSAGE_DELETE_FORBIDDEN|MSG_ID_INVALID/.test(code)) {
+        throw new TransportError('forbidden', code)
+      }
+      if (/PEER_ID_INVALID|USERNAME_NOT_OCCUPIED|USERNAME_INVALID/.test(code)) {
+        throw new TransportError('not_found', code)
+      }
+      throw new TransportError('platform_error', code || 'Telegram 调用失败')
+    }
+  }
+}
+
+/** Exported for tests: the entity vocabulary the decoder consumes. */
+export { ENTITY_TYPES as GRAMJS_ENTITY_TYPES }

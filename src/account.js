@@ -80,8 +80,7 @@ function createSource(bot) {
 
   /** Read the daemon's session status and mirror it into the card. */
   const readStatus = async () => {
-    const answer = await bot.daemon.request('/v1/health', { timeoutMs: 10_000 })
-    const status = answer.status ?? {}
+    const status = await bot.transport.status()
     return { me: status.me ?? null, error: status.error ?? '' }
   }
 
@@ -104,7 +103,7 @@ function createSource(bot) {
       if (state.operation?.id !== id) return
       let answer
       try {
-        answer = await bot.daemon.request('/v1/login', { timeoutMs: 10_000 })
+        answer = await bot.transport.loginState()
       } catch (error) {
         publish({ error: error?.message ?? String(error) })
         continue
@@ -150,7 +149,13 @@ function createSource(bot) {
         })()
         return id
       }
-      const url = bot.daemon.loginUrl()
+      const url = bot.transport.loginUrl()
+      if (url === null) {
+        // The in-process transport has no browser page: the session file is the authorization.
+        publish({ error: '请在项目目录运行 node scripts/login.mjs 授权会话后再点「检查」' })
+        settle('connect', 'failed', text('需要会话文件：node scripts/login.mjs', 'A session file is required: node scripts/login.mjs'))
+        return id
+      }
       publish({
         operation: {
           id, kind, phase: 'connecting', cancellable: true,
@@ -163,7 +168,7 @@ function createSource(bot) {
     },
     cancel: async id => {
       if (state.operation?.id !== id) return
-      await bot.daemon.request('/v1/login/cancel', { method: 'POST', body: {} }).catch(() => {})
+      await bot.transport.cancelLogin().catch(() => {})
       settle('connect', 'cancelled')
     },
   }

@@ -21,11 +21,11 @@ class FakeAccounts extends Service {
   }
 }
 
-/** A bot whose daemon answers health and login requests from a script. */
-function fakeBot(ctx, daemon) {
+/** A bot whose transport answers status and login requests from a script. */
+function fakeBot(ctx, transport) {
   return {
     ctx,
-    daemon,
+    transport,
     adopted: [],
     _adopt(status) { this.adopted.push(status) },
   }
@@ -43,7 +43,7 @@ async function until(check, timeoutMs = 3000) {
 
 test('the account is registered even when the registry mounts after the adapter', async () => {
   const ctx = new Context()
-  const bot = fakeBot(ctx, { request: async () => ({ status: { me: null, error: '' } }) })
+  const bot = fakeBot(ctx, { status: async () => ({ me: null, error: '', authorized: false }) })
   registerAccount(bot)
   await new Promise(resolve => setTimeout(resolve, 20))
   assert.equal(ctx.get('connectorAccounts'), undefined, 'the registry must not exist yet')
@@ -62,7 +62,7 @@ test('the account is registered even when the registry mounts after the adapter'
 
 test('a check reads the daemon and publishes the connected account', async () => {
   const ctx = new Context()
-  const bot = fakeBot(ctx, { request: async () => ({ status: { me: { id: 42, name: 'Tmpac' }, error: '' } }) })
+  const bot = fakeBot(ctx, { status: async () => ({ me: { id: 42, name: 'Tmpac' }, error: '', authorized: true }) })
   registerAccount(bot)
   await ctx.plugin(FakeAccounts)
   const source = ctx.get('connectorAccounts').registrations[0].source
@@ -77,15 +77,14 @@ test('a connect offers the local authorization page and settles when the daemon 
   let logins = 0
   const bot = fakeBot(ctx, {
     loginUrl: () => 'http://127.0.0.1:5000/login?token=abc',
-    request: async path => {
-      if (path === '/v1/login') {
-        logins += 1
-        return logins === 1
-          ? { state: 'code_sent', error: '' }
-          : { state: 'authorized', error: '', me: { id: 42, name: 'Tmpac' } }
-      }
-      return { status: { me: { id: 42, name: 'Tmpac' }, error: '' } }
+    loginState: async () => {
+      logins += 1
+      return logins === 1
+        ? { state: 'code_sent', error: '' }
+        : { state: 'authorized', error: '', me: { id: 42, name: 'Tmpac' } }
     },
+    status: async () => ({ me: { id: 42, name: 'Tmpac' }, error: '', authorized: true }),
+    cancelLogin: async () => ({ state: 'idle' }),
   })
   registerAccount(bot)
   await ctx.plugin(FakeAccounts)
@@ -104,10 +103,9 @@ test('a cancel settles the operation as cancelled and tells the daemon', async (
   const calls = []
   const bot = fakeBot(ctx, {
     loginUrl: () => 'http://127.0.0.1:5000/login?token=abc',
-    request: async (path, init) => {
-      calls.push([path, init?.method])
-      return { state: 'code_sent', error: '' }
-    },
+    loginState: async () => ({ state: 'code_sent', error: '' }),
+    status: async () => ({ me: null, error: '', authorized: false }),
+    cancelLogin: async () => { calls.push(['cancel']); return { state: 'idle' } },
   })
   registerAccount(bot)
   await ctx.plugin(FakeAccounts)
@@ -115,5 +113,21 @@ test('a cancel settles the operation as cancelled and tells the daemon', async (
   const id = source.start('connect')
   await source.cancel(id)
   assert.equal(source.snapshot().result?.outcome, 'cancelled')
-  assert.ok(calls.some(([path, method]) => path === '/v1/login/cancel' && method === 'POST'))
+  assert.ok(calls.some(([name]) => name === 'cancel'))
+})
+
+test('a transport without a sign-in page fails the connect with the script to run', async () => {
+  const ctx = new Context()
+  const bot = fakeBot(ctx, {
+    loginUrl: () => null,
+    loginState: async () => ({ state: 'idle', error: '' }),
+    status: async () => ({ me: null, error: '未找到会话文件', authorized: false }),
+    cancelLogin: async () => ({ state: 'idle' }),
+  })
+  registerAccount(bot)
+  await ctx.plugin(FakeAccounts)
+  const source = ctx.get('connectorAccounts').registrations[0].source
+  source.start('connect')
+  await until(() => source.snapshot().result?.outcome === 'failed')
+  assert.match(source.snapshot().account.error, /scripts\/login\.mjs/)
 })
