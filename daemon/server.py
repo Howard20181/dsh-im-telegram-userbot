@@ -35,6 +35,7 @@ from aiohttp import web
 from .config import Settings
 from .errors import ApiError, bad_request, not_found
 from .events import EventBuffer
+from .login import LoginFlow
 from .userbot import UserbotService
 
 log = logging.getLogger(__name__)
@@ -55,13 +56,19 @@ class Daemon:
         self.stop_event = asyncio.Event()
         self.started_at = time.monotonic()
         self._uploads: dict[str, Path] = {}
+        self.login = LoginFlow(service)
 
     # -- middleware ------------------------------------------------------------------------------------------
 
     @web.middleware
     async def _guard(self, request: web.Request, handler: Any) -> web.StreamResponse:
         """Authenticate, then render every `ApiError` as its JSON body."""
-        if request.headers.get('Authorization', '') != f'Bearer {self.settings.token}':
+        authorized = request.headers.get('Authorization', '') == f'Bearer {self.settings.token}'
+        # The browser page carries the token in its URL: it is opened from the DSH Plugins page
+        # with that token in the link, so the operator never types it.
+        if not authorized and request.path == '/login':
+            authorized = request.query.get('token') == self.settings.token
+        if not authorized:
             return web.json_response({'code': 'unauthorized', 'message': 'missing or wrong bearer token'}, status=401)
         try:
             return await handler(request)
@@ -79,6 +86,12 @@ class Daemon:
         """Build the aiohttp application."""
         app = web.Application(middlewares=[self._guard], client_max_size=MAX_JSON_BYTES)
         app.add_routes([
+            web.get('/login', self.login_page),
+            web.get('/v1/login', self.login_status),
+            web.post('/v1/login/start', self.login_start),
+            web.post('/v1/login/code', self.login_code),
+            web.post('/v1/login/password', self.login_password),
+            web.post('/v1/login/cancel', self.login_cancel),
             web.get('/v1/health', self.health),
             web.get('/v1/events', self.events),
             web.post('/v1/send', self.send),
@@ -98,6 +111,34 @@ class Daemon:
     async def health(self, request: web.Request) -> web.StreamResponse:
         """Liveness plus the session snapshot the adapter logs at connect time."""
         return web.json_response({'ok': True, 'status': self.service.status()})
+
+    async def login_page(self, request: web.Request) -> web.StreamResponse:
+        """The authorization page the DSH Plugins page opens (phone → code → 2FA password)."""
+        return web.Response(text=LOGIN_PAGE.replace('__TOKEN__', self.settings.token), content_type='text/html')
+
+    async def login_status(self, request: web.Request) -> web.StreamResponse:
+        """Current state of the login conversation."""
+        return web.json_response(self.login.status())
+
+    async def login_start(self, request: web.Request) -> web.StreamResponse:
+        """Ask Telegram to send a login code to the submitted phone number."""
+        body = await _json(request)
+        return web.json_response(await self.login.start(str(body.get('phone') or '')))
+
+    async def login_code(self, request: web.Request) -> web.StreamResponse:
+        """Submit the login code; answers `password_required` for a 2FA account."""
+        body = await _json(request)
+        return web.json_response(await self.login.submit_code(str(body.get('code') or '')))
+
+    async def login_password(self, request: web.Request) -> web.StreamResponse:
+        """Submit the two-step verification password."""
+        body = await _json(request)
+        return web.json_response(await self.login.submit_password(str(body.get('password') or '')))
+
+    async def login_cancel(self, request: web.Request) -> web.StreamResponse:
+        """Forget the pending login conversation."""
+        self.login.reset()
+        return web.json_response(self.login.status())
 
     async def events(self, request: web.Request) -> web.StreamResponse:
         """Long-poll the event ring after `after`."""
@@ -310,3 +351,109 @@ def _optional_int_query(request: web.Request, name: str) -> int | None:
     """Read an optional integer query parameter."""
     raw = request.query.get(name)
     return None if raw in (None, '') else _int_value(raw, name)
+
+
+LOGIN_PAGE = """<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Telegram 用户会话登录</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 15px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; padding: 48px 20px; }
+  main { max-width: 420px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 8px; }
+  p.hint { opacity: .72; margin: 0 0 24px; }
+  label { display: block; font-size: 13px; opacity: .72; margin: 16px 0 6px; }
+  input { width: 100%; box-sizing: border-box; padding: 10px 12px; font: inherit;
+          border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+          border-radius: 8px; background: transparent; color: inherit; }
+  button { margin-top: 20px; width: 100%; padding: 11px 16px; font: inherit; font-weight: 600;
+           border: 0; border-radius: 8px; background: #2563eb; color: #fff; cursor: pointer; }
+  button[disabled] { opacity: .5; cursor: default; }
+  .status { margin-top: 20px; padding: 12px 14px; border-radius: 8px; background: color-mix(in srgb, currentColor 6%, transparent); }
+  .error { color: #dc2626; }
+  .ok { color: #16a34a; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Telegram 用户会话登录</h1>
+  <p class="hint">这是 DSH 的 Telegram 适配器发出的本地授权页。验证码会发到 Telegram 客户端，不要把它填到别处。</p>
+  <div id="form"></div>
+  <div id="status" class="status">正在读取登录状态…</div>
+</main>
+<script>
+const token = new URLSearchParams(location.search).get('token') || '';
+const form = document.getElementById('form');
+const statusBox = document.getElementById('status');
+let state = 'idle';
+
+const api = async (path, body) => {
+  const response = await fetch(path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { Authorization: 'Bearer ' + token, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.message || ('HTTP ' + response.status));
+  return data;
+};
+
+const field = (label, type, id) =>
+  '<label for="' + id + '">' + label + '</label><input id="' + id + '" type="' + type + '" autocomplete="off">';
+
+function render(next) {
+  state = next.state;
+  if (state === 'authorized') {
+    form.innerHTML = '';
+    statusBox.className = 'status ok';
+    statusBox.textContent = '已登录：' + (next.me?.name || next.me?.username || next.me?.id || '');
+    return;
+  }
+  if (state === 'password_required') {
+    form.innerHTML = field('两步验证密码', 'password', 'password') + '<button id="go">登录</button>';
+    document.getElementById('go').onclick = () => run(() => api('/v1/login/password', { password: document.getElementById('password').value }));
+  } else if (state === 'code_sent') {
+    form.innerHTML = '<p class="hint">验证码已发到 ' + (next.phoneMasked || '该账号') + '</p>'
+      + field('登录验证码', 'text', 'code') + '<button id="go">确认</button>';
+    document.getElementById('go').onclick = () => run(() => api('/v1/login/code', { code: document.getElementById('code').value }));
+  } else {
+    form.innerHTML = field('手机号（国际格式）', 'tel', 'phone') + '<button id="go">发送验证码</button>';
+    document.getElementById('go').onclick = () => run(() => api('/v1/login/start', { phone: document.getElementById('phone').value }));
+  }
+  statusBox.className = 'status' + (next.error ? ' error' : '');
+  statusBox.textContent = next.error || (state === 'code_sent' ? '等待验证码' : state === 'password_required' ? '等待两步验证密码' : '未登录');
+}
+
+async function run(action) {
+  const button = document.getElementById('go');
+  if (button) button.disabled = true;
+  try {
+    render(await action());
+  } catch (error) {
+    statusBox.className = 'status error';
+    statusBox.textContent = error.message;
+  } finally {
+    const again = document.getElementById('go');
+    if (again) again.disabled = false;
+  }
+}
+
+async function poll() {
+  try {
+    const next = await api('/v1/login');
+    if (next.state !== state || next.error) render(next);
+  } catch (error) {
+    statusBox.className = 'status error';
+    statusBox.textContent = error.message;
+  }
+}
+
+poll();
+setInterval(poll, 3000);
+</script>
+</body>
+</html>
+"""

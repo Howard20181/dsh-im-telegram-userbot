@@ -13,6 +13,7 @@
 
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readFileSync } from 'node:fs'
 
 import { Adapter, PlatformError } from '@deepseek-ai/cordis-plugin-im-core'
 
@@ -20,10 +21,12 @@ import { Config } from './config.js'
 import { DaemonClient, DaemonError } from './daemon.js'
 import { inboundMessage, messageIdOf, splitMessageId } from './decode.js'
 import { createTextMode } from './mode.js'
+import { registerAccount } from './account.js'
 
 export { Config } from './config.js'
 export { DaemonClient, DaemonError } from './daemon.js'
 export { createTextMode } from './mode.js'
+export { present, registerAccount } from './account.js'
 export { chatRef, contentOf, inboundMessage, messageIdOf, splitMessageId } from './decode.js'
 
 /** Package root, which holds `daemon/`; a deployment may override it through the row config. */
@@ -31,6 +34,36 @@ const PACKAGE_DIR = join(dirname(fileURLToPath(import.meta.url)), '..')
 
 /** Upload tokens stay valid in the daemon for an hour; the core caches one for this long. */
 const UPLOAD_CACHE_MS = 5 * 60_000
+
+/**
+ * Resolve the account credentials: the row's own fields first, then `TG_API_ID` / `TG_API_HASH`
+ * of the secrets file. Configuration files are not secret stores, so an operator normally keeps
+ * them in `state/telegram.env` and leaves the row without them.
+ *
+ * @param {object} config - validated row configuration.
+ * @returns {{ apiId: number | undefined, apiHash: string | undefined }} the resolved credentials.
+ */
+function resolveCredentials(config) {
+  if (config.apiId !== undefined && config.apiHash !== undefined) {
+    return { apiId: config.apiId, apiHash: config.apiHash }
+  }
+  const file = config.secretsFile ?? join(config.projectDir, 'state', 'telegram.env')
+  let text = ''
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch {
+    return { apiId: config.apiId, apiHash: config.apiHash }
+  }
+  const values = {}
+  for (const line of text.split('\n')) {
+    const match = /^\s*(TG_API_ID|TG_API_HASH)\s*=\s*(.+?)\s*$/.exec(line)
+    if (match) values[match[1]] = match[2].replace(/^["']|["']$/g, '')
+  }
+  return {
+    apiId: config.apiId ?? (values.TG_API_ID === undefined ? undefined : Number(values.TG_API_ID)),
+    apiHash: config.apiHash ?? values.TG_API_HASH,
+  }
+}
 
 /**
  * Telegram over an MTProto user session.
@@ -52,13 +85,15 @@ export class TelegramBot extends Adapter {
   _modes
   _abort = new AbortController()
   _loop = null
+  _watch = null
 
   /**
    * @param {import('@deepseek-ai/cordis-plugin-im-core').Context} ctx - plugin context.
    * @param {object} config - validated row configuration.
    */
   constructor(ctx, config) {
-    const resolved = { ...config, projectDir: config.projectDir ?? PACKAGE_DIR }
+    const projectDir = config.projectDir ?? PACKAGE_DIR
+    const resolved = { ...config, projectDir, ...resolveCredentials({ ...config, projectDir }) }
     super(ctx, resolved, { id: `telegram:${resolved.account}`, platform: 'telegram' })
     this.daemon = new DaemonClient(resolved, ctx)
     // `Adapter.modes` is a table keyed by mode id, not one mode: core resolves an id per publication.
@@ -80,6 +115,8 @@ export class TelegramBot extends Adapter {
       // Stream, do not buffer: the core bounds the body and cancels it on its own deadline.
       return new Response(upstream.body, { status: 200, headers })
     })
+    // The Plugins page account: status, a sign-in button and the daemon's authorization page.
+    registerAccount(this)
   }
 
   /** The single `text` mode, built once. */
@@ -99,11 +136,27 @@ export class TelegramBot extends Adapter {
 
   // -- lifecycle ------------------------------------------------------------------------------------------
 
-  /** Start the daemon, adopt the account identity, then consume updates. */
+  /**
+   * Start the daemon, then adopt the account identity and consume updates.
+   *
+   * An unauthorized session is not a failure: the bot stays offline and keeps checking, so the
+   * account can be authorized from DSH (the Plugins page card) or with `scripts/login.py` while
+   * the profile runs.
+   */
   async connect() {
     const status = await this.daemon.start()
-    const me = status.me ?? {}
-    this.selfId = String(me.id ?? '')
+    if (!this._adopt(status)) this._watchAuthorization()
+  }
+
+  /** Take over the account identity, go online and start the update loop. */
+  _adopt(status) {
+    const me = status?.me
+    if (me === undefined || me === null) {
+      this.offline(new Error('telegram: the user session is not authorized yet'))
+      this.ctx.logger.warn('[telegram] the session is not authorized; waiting for a login')
+      return false
+    }
+    this.selfId = String(me.id)
     this.selfUsername = typeof me.username === 'string' ? me.username : ''
     this.user = {
       id: this.selfId,
@@ -113,16 +166,36 @@ export class TelegramBot extends Adapter {
     }
     this.online()
     this.ctx.logger.info(`[telegram] connected as ${this.selfId}${this.selfUsername ? ` (@${this.selfUsername})` : ''}`)
-    this._loop = this._consume().catch(error => {
+    this._loop ??= this._consume().catch(error => {
       this.ctx.logger.error('[telegram] update loop stopped', error)
       this.offline(error)
     })
+    return true
+  }
+
+  /** While unauthorized, poll the daemon so a login finished elsewhere goes online by itself. */
+  _watchAuthorization() {
+    if (this._watch !== null) return
+    this._watch = (async () => {
+      while (!this._abort.signal.aborted && this.user === undefined) {
+        await new Promise(resolve => setTimeout(resolve, 5000))
+        if (this._abort.signal.aborted) return
+        try {
+          const answer = await this.daemon.request('/v1/health', { timeoutMs: 10_000 })
+          if (this._adopt(answer.status)) return
+        } catch (error) {
+          this.ctx.logger.debug?.(`[telegram] still unauthorized: ${error?.message ?? error}`)
+        }
+      }
+    })()
   }
 
   /** Stop pulling updates and shut the daemon down. */
   async disconnect() {
     this._abort.abort()
+    await this._watch?.catch(() => {})
     await this._loop?.catch(() => {})
+    this._watch = null
     this._loop = null
     await this.daemon.stop()
   }

@@ -16,10 +16,15 @@ export const Config = z.object({
   account: z.string().default('default'),
   /** Absolute path of the authorized Telethon SQLite session file. */
   sessionFile: z.string().required(),
-  /** Telegram `api_id` of the account (my.telegram.org). */
-  apiId: z.number().required(),
-  /** Telegram `api_hash` of the account; keep it out of the repository. */
-  apiHash: z.string().required(),
+  /**
+   * Dotenv file holding `TG_API_ID` / `TG_API_HASH`; defaults to `<projectDir>/state/telegram.env`.
+   * Keeps the account credentials out of the profile patch, which is not a secret store.
+   */
+  secretsFile: z.string(),
+  /** Telegram `api_id`; wins over the secrets file when set. */
+  apiId: z.number(),
+  /** Telegram `api_hash`; wins over the secrets file when set. */
+  apiHash: z.string(),
   /** Interpreter that can `import telethon` (usually `<project>/.venv/Scripts/python.exe`). */
   python: z.string().required(),
   /** Directory holding `daemon/`; defaults to the directory above this package's `src/`. */
