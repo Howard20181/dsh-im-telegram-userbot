@@ -17,6 +17,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { GramjsTransport } from '../src/transport/gramjs.js'
+import { resolveApiCredentialsForScript } from '../src/credentials.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
@@ -39,16 +40,19 @@ async function readDotenv(path) {
 const dotenv = process.env.DSH_TG_ENV_FILE === undefined
   ? {}
   : await readDotenv(process.env.DSH_TG_ENV_FILE)
+const resolvedApi = process.env.DSH_TG_ENV_FILE === undefined
+  ? resolveApiCredentialsForScript({ projectDir: ROOT })
+  : { apiId: Number(dotenv.TG_API_ID), apiHash: dotenv.TG_API_HASH, source: 'dotenv' }
 const config = {
   account: 'fixture',
   sessionStringFile: join(ROOT, 'state', 'session.txt'),
-  apiId: Number(process.env.DSH_TG_API_ID ?? dotenv.TG_API_ID),
-  apiHash: process.env.DSH_TG_API_HASH ?? dotenv.TG_API_HASH,
+  apiId: process.env.DSH_TG_API_ID === undefined ? resolvedApi.apiId : Number(process.env.DSH_TG_API_ID),
+  apiHash: process.env.DSH_TG_API_HASH ?? resolvedApi.apiHash,
   projectDir: ROOT,
   pollTimeoutMs: 5000,
   eventBuffer: 100,
 }
-assert.ok(Number.isFinite(config.apiId), 'DSH_TG_API_ID is required')
+assert.ok(Number.isFinite(config.apiId), 'api_id / api_hash 未配置：在插件页 Telegram 卡片设置，或设 DSH_TG_API_ID / DSH_TG_API_HASH')
 assert.ok(Number.isFinite(chatId), 'chatId must be numeric')
 
 const logger = { info: console.log, warn: console.warn, error: console.error, debug: () => {} }

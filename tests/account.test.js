@@ -6,12 +6,20 @@ import { present } from '../src/account.js'
 /** A disconnected view with no prepared account and no sign-in page. */
 const account = (me, extra = {}) => ({ me, operation: null, result: null, error: '', accounts: [], canLogin: false, ...extra })
 
-test('an account with no session offers only a check', () => {
+test('an account with no session offers a check and a way to edit the API credentials', () => {
   const display = present({ account: account(null) })
   assert.equal(display.phase, 'disconnected')
-  assert.deepEqual(display.buttons.map(button => button.command.operation), ['check'])
+  assert.deepEqual(display.buttons.map(button => button.command.operation), ['check', 'credentials'])
   assert.equal(display.status.zh, '未登录')
   assert.deepEqual(display.connect, { kind: 'start', operation: 'check' })
+})
+
+test('missing API credentials lead with the setup button and say what is missing', () => {
+  const display = present({ account: account(null, { apiConfigured: false }) })
+  assert.deepEqual(display.buttons.map(button => button.command.operation), ['credentials', 'check', 'credentials'])
+  assert.equal(display.buttons[0].label.zh, '设置 API 凭据')
+  assert.equal(display.buttons[0].variant, 'primary')
+  assert.match(display.notes.map(note => note.text.zh).join(' '), /API 凭据未配置/)
 })
 
 test('a connected account reports who it is and the active session file', () => {
@@ -23,7 +31,7 @@ test('a connected account reports who it is and the active session file', () => 
   })
   assert.equal(display.phase, 'connected')
   assert.match(display.status.zh, /Alice/)
-  assert.deepEqual(display.buttons.map(button => button.command.operation), ['switch:work', 'check'])
+  assert.deepEqual(display.buttons.map(button => button.command.operation), ['switch:work', 'check', 'credentials'])
   assert.deepEqual(display.notes.map(note => note.text.zh), ['@alice', '会话文件：main'])
 })
 
@@ -34,7 +42,7 @@ test('a connected account can still sign in another one', () => {
       { canSignInNewAccount: true, accounts: [{ name: 'main', path: 'x', active: true }] },
     ),
   })
-  assert.deepEqual(display.buttons.map(button => button.command.operation), ['login', 'check'])
+  assert.deepEqual(display.buttons.map(button => button.command.operation), ['login', 'check', 'credentials'])
   assert.equal(display.buttons[0].label.zh, '登录新账号')
 })
 

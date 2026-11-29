@@ -13,11 +13,11 @@
 
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { readFileSync } from 'node:fs'
 
 import { Adapter, PlatformError } from '@deepseek-ai/cordis-plugin-im-core'
 
 import { Config } from './config.js'
+import { resolveApiCredentials } from './credentials.js'
 import { inboundMessage, messageIdOf, splitMessageId } from './decode.js'
 import { createTextMode } from './mode.js'
 import { registerAccount } from './account.js'
@@ -37,33 +37,18 @@ const PACKAGE_DIR = join(dirname(fileURLToPath(import.meta.url)), '..')
 const UPLOAD_CACHE_MS = 5 * 60_000
 
 /**
- * Resolve the account credentials: the row's own fields first, then `TG_API_ID` / `TG_API_HASH`
- * of the secrets file. Configuration files are not secret stores, so an operator normally keeps
- * them in `state/telegram.env` and leaves the row without them.
+ * Resolve the application credentials for this row.
  *
+ * The values live in the harness credential store so the Plugins page can write them; the row's
+ * own fields stay supported as an explicit operator pin, and the legacy dotenv keeps old
+ * installations working. See `./credentials.js` for the full precedence.
+ *
+ * @param {object} ctx - plugin context, which provides the credential service.
  * @param {object} config - validated row configuration.
- * @returns {{ apiId: number | undefined, apiHash: string | undefined }} the resolved credentials.
+ * @returns {Promise<{apiId?: number, apiHash?: string, source: string}>} the resolved credentials.
  */
-function resolveCredentials(config) {
-  if (config.apiId !== undefined && config.apiHash !== undefined) {
-    return { apiId: config.apiId, apiHash: config.apiHash }
-  }
-  const file = config.secretsFile ?? join(config.projectDir, 'state', 'telegram.env')
-  let text = ''
-  try {
-    text = readFileSync(file, 'utf8')
-  } catch {
-    return { apiId: config.apiId, apiHash: config.apiHash }
-  }
-  const values = {}
-  for (const line of text.split('\n')) {
-    const match = /^\s*(TG_API_ID|TG_API_HASH)\s*=\s*(.+?)\s*$/.exec(line)
-    if (match) values[match[1]] = match[2].replace(/^["']|["']$/g, '')
-  }
-  return {
-    apiId: config.apiId ?? (values.TG_API_ID === undefined ? undefined : Number(values.TG_API_ID)),
-    apiHash: config.apiHash ?? values.TG_API_HASH,
-  }
+function credentialResolver(ctx, config) {
+  return () => resolveApiCredentials(ctx, config)
 }
 
 /**
@@ -99,12 +84,11 @@ export class TelegramBot extends Adapter {
       projectDir,
       sessionStringFile: config.sessionStringFile ?? join(projectDir, 'state', 'session.txt'),
       logFile: config.logFile ?? join(projectDir, 'logs', `telegram-${config.account ?? 'default'}.log`),
-      ...resolveCredentials({ ...config, projectDir }),
     }
     super(ctx, resolved, { id: `telegram:${resolved.account}`, platform: 'telegram' })
     // One file the operator can tail: a protocol failure has no other trace in a profile.
     this.logger = new FileLogger(resolved.logFile, ctx.logger)
-    this.transport = createTransport(resolved, { ...ctx, logger: this.logger })
+    this.transport = createTransport({ ...resolved, resolveCredentials: credentialResolver(ctx, resolved) }, { ...ctx, logger: this.logger })
     // `Adapter.modes` is a table keyed by mode id, not one mode: core resolves an id per publication.
     this._modes = { text: createTextMode() }
     // `satori:telegram/<selfId>/media?chat=…&message=…`: the only source the IM host accepts
