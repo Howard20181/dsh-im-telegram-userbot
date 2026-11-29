@@ -13,10 +13,13 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { TelegramClient, Api } from 'telegram'
+import { computeCheck } from 'telegram/Password.js'
 import { StringSession } from 'telegram/sessions/index.js'
 
 /** How long one QR round waits before asking for the next token. */
 const QR_POLL_MS = 5000
+/** Wrong two-step passwords allowed before the attempt is abandoned. */
+const MAX_PASSWORD_ATTEMPTS = 5
 
 /** One login attempt, from the phone number to the saved session file. */
 export class LoginService {
@@ -38,6 +41,8 @@ export class LoginService {
     this.waiters = { code: null, password: null }
     /** The current QR login token: `{ url, expires }`, or null. */
     this.qr = null
+    /** Which two-step password try the page is on. */
+    this.attempts = 0
     /** Set while the page cancels: a torn-down client must not report a failure. */
     this.cancelling = false
   }
@@ -52,6 +57,8 @@ export class LoginService {
       me: this.me === null ? null : { id: Number(this.me.id), username: this.me.username ?? '', name: [this.me.firstName, this.me.lastName].filter(Boolean).join(' ') },
       savedTo: this.savedTo,
       qr: this.qr,
+      attempts: this.attempts,
+      maxAttempts: MAX_PASSWORD_ATTEMPTS,
     }
   }
 
@@ -67,6 +74,7 @@ export class LoginService {
     this.me = null
     this.savedTo = ''
     this.qr = null
+    this.attempts = 0
     // Resolve any pending callback with an empty answer: a cancelled login must not leave
     // gramjs waiting on a promise nobody will settle.
     this.#wake('code', '')
@@ -132,24 +140,34 @@ export class LoginService {
    * @returns {Promise<object>} the authorized user.
    */
   async #qrLogin(client) {
+    try {
+      return await this.#qrLoop(client)
+    } catch (error) {
+      // Two-step verification shows up on whichever call notices the scanned token; the
+      // `ImportLoginToken` path (a token for another data center) raises it too.
+      if (String(error?.message ?? '').includes('SESSION_PASSWORD_NEEDED')) {
+        return await this.#passwordLogin(client)
+      }
+      throw error
+    }
+  }
+
+  /**
+   * Poll for login tokens until the phone approves one.
+   *
+   * @param {TelegramClient} client - a connected client with no session.
+   * @returns {Promise<object>} the authorized user.
+   */
+  async #qrLoop(client) {
     const credentials = { apiId: this.config.apiId, apiHash: this.config.apiHash }
     for (;;) {
       if (this.cancelling) throw new Error('已取消')
-      let result
-      try {
-        result = await client.invoke(new Api.auth.ExportLoginToken({
-          apiId: credentials.apiId,
-          apiHash: credentials.apiHash,
-          // `exceptIds` takes int64 token ids, not the token bytes; asking fresh each round is enough.
-          exceptIds: [],
-        }))
-      } catch (error) {
-        // A scanned token on an account with two-step verification answers with this error.
-        if (String(error?.message ?? '').includes('SESSION_PASSWORD_NEEDED')) {
-          return await this.#passwordLogin(client)
-        }
-        throw error
-      }
+      const result = await client.invoke(new Api.auth.ExportLoginToken({
+        apiId: credentials.apiId,
+        apiHash: credentials.apiHash,
+        // `exceptIds` takes int64 token ids, not the token bytes; asking fresh each round is enough.
+        exceptIds: [],
+      }))
       if (result.className === 'auth.LoginTokenSuccess') {
         this.qr = null
         return result.authorization?.user ?? await client.getMe()
@@ -179,25 +197,33 @@ export class LoginService {
   /**
    * Finish a login that needs the account's two-step password.
    *
+   * A wrong password is an expected answer, not a dead end: the page keeps its field and the
+   * attempt counter climbs, because a typo should not cost a whole new QR scan.
+   *
    * @param {TelegramClient} client - the client whose token was just approved.
    * @returns {Promise<object>} the authorized user.
    */
   async #passwordLogin(client) {
     this.qr = null
-    const user = await client.signInWithPassword(
-      { apiId: this.config.apiId, apiHash: this.config.apiHash },
-      {
-        password: async hint => {
-          this.hint = hint ?? ''
-          return this.#await('password', 'password_required')
-        },
-        onError: error => {
-          this.error = error?.message ?? String(error)
-          return true
-        },
-      },
-    )
-    return user ?? await client.getMe()
+    const passwordInfo = await client.invoke(new Api.account.GetPassword())
+    for (let attempt = 1; attempt <= MAX_PASSWORD_ATTEMPTS; attempt++) {
+      this.attempts = attempt
+      const password = await this.#await('password', 'password_required')
+      if (password === '') throw new Error('已取消')
+      this.state = 'verifying'
+      try {
+        const result = await client.invoke(new Api.auth.CheckPassword({
+          password: await computeCheck(passwordInfo, password),
+        }))
+        return result.user
+      } catch (error) {
+        const message = String(error?.message ?? error)
+        if (!message.includes('PASSWORD_HASH_INVALID')) throw error
+        this.error = `密码不正确（第 ${attempt}/${MAX_PASSWORD_ATTEMPTS} 次），可以再试`
+        this.state = 'password_required'
+      }
+    }
+    throw new Error(`密码连续 ${MAX_PASSWORD_ATTEMPTS} 次不正确，请重新扫码登录`)
   }
 
   /**
