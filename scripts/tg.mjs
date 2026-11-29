@@ -282,6 +282,32 @@ function assertSafeFilePath(path) {
   }
 }
 
+/**
+ * One message as a single compact line, for files a subagent reads.
+ *
+ * Everything a summariser needs is kept (time, who, what, what it answers, whether it carries
+ * media); JSON field names are not.
+ *
+ * @param {object} message - described message with `author` and `quoted`.
+ * @returns {string} the line.
+ */
+function compactLine(message) {
+  const stamp = new Date(message.date).toISOString().slice(5, 16).replace('T', ' ')
+  const text = String(message.text ?? '').replace(/\s+/g, ' ').trim()
+  const body = text.length > 300 ? `${text.slice(0, 300)}…` : text
+  const sender = message.sender
+  const who = message.author
+    ?? (sender === undefined || sender === null
+      ? '?'
+      : sender.username ? `${sender.name} (@${sender.username})` : sender.name)
+  const marks = []
+  if (message.replyToId !== undefined) marks.push(`↩${message.replyToId}`)
+  if (message.quoted) marks.push(`「${String(message.quoted).slice(0, 40)}」`)
+  if (message.media) marks.push(`[${message.media.kind}]`)
+  if (message.agentReply) marks.push('{agent}')
+  return `${stamp} ${who}: ${body}${marks.length === 0 ? '' : ` ${marks.join(' ')}`}`
+}
+
 /** Media as one short bracket. */
 function mediaNote(media) {
   if (media === null || media === undefined) return ''
@@ -415,13 +441,82 @@ try {
         console.log(`${chat.id} ${chat.kind} ${chat.title}${unread} ${handle}`)
       }
     }
+  } else if (command === 'read' && Number(flag('chunk', 0)) > 0 && flag('out', undefined) !== undefined) {
+    // Long windows are read in batches and written as they arrive: a six-figure unread count
+    // takes tens of minutes, and a run that dies at 90% must leave 90% on disk.
+    const chatId = chatIdOf(chatArg)
+    const chunkSize = Number(flag('chunk', 0))
+    const outFlag = flag('out', undefined)
+    if (outFlag === true) fail('--out 需要一个目录路径')
+    const dir = resolve(String(outFlag))
+    await mkdir(dir, { recursive: true })
+    const fromSelf = flag('from-me', false) === true
+    const limitFlag = flag('limit', undefined)
+    let total = limit
+    if (flag('unread', false) === true) {
+      const { chats } = await transport.dialogs({ limit: 200 })
+      const row = chats.find(chat => String(chat.id) === String(chatId))
+      const wanted = row === undefined ? limit : Math.max(row.unread, 1)
+      total = limitFlag === undefined || limitFlag === true ? Math.min(wanted, 30000) : Math.min(limit, wanted)
+    }
+    const beforeFlag = flag('before', undefined)
+    let cursor = beforeFlag === undefined || beforeFlag === true ? undefined : Number(beforeFlag)
+    const parts = []
+    let buffer = []
+    let read = 0
+    const flush = async () => {
+      if (buffer.length === 0) return
+      const name = `part-${String(parts.length + 1).padStart(3, '0')}.md`
+      const header = `# 第 ${parts.length + 1} 段 (#${buffer[0].id} .. #${buffer.at(-1).id})\n\n`
+      await writeFile(join(dir, name), header + buffer.map(compactLine).join('\n') + '\n', 'utf8')
+      parts.push({
+        file: name,
+        from: buffer[0].id,
+        to: buffer.at(-1).id,
+        count: buffer.length,
+        time: new Date(buffer[0].date).toISOString().slice(0, 16).replace('T', ' '),
+      })
+      buffer = []
+    }
+    let title = String(chatId)
+    while (read < total) {
+      const page = await transport.messages({
+        chatId,
+        limit: Math.min(2000, total - read),
+        fromSelf,
+        ...(cursor === undefined ? {} : { beforeId: cursor }),
+      })
+      if (page.messages.length === 0) break
+      if (page.messages[0].chat?.title) title = page.messages[0].chat.title
+      for (const message of page.messages) {
+        buffer.push(message)
+        read += 1
+        if (buffer.length >= chunkSize) await flush()
+      }
+      cursor = page.messages[0].id
+      process.stderr.write(`[read] ${read}/${total} parts=${parts.length}\n`)
+    }
+    await flush()
+    const hasMore = read >= total
+    await writeFile(join(dir, 'index.json'), `${JSON.stringify({
+      chat: { id: chatId, title },
+      total: read,
+      hasMore,
+      chunkSize,
+      parts,
+    }, null, 2)}\n`, 'utf8')
+    console.log(`${dir} total=${read} parts=${parts.length}`)
+    console.log(`最新 ${parts[0]?.time ?? '-'} 最早 ${parts.at(-1)?.time ?? '-'}`)
   } else if (command === 'read') {
     const chatId = chatIdOf(chatArg)
+    const limitFlag = flag('limit', undefined)
     let count = limit
     if (flag('unread', false) === true) {
       const { chats } = await transport.dialogs({ limit: 200 })
       const row = chats.find(chat => String(chat.id) === String(chatId))
-      if (row !== undefined) count = Math.min(limit, Math.max(row.unread, 1))
+      // Without an explicit --limit, "unread" means all of it, not the default page size.
+      const wanted = row === undefined ? limit : Math.max(row.unread, 1)
+      count = limitFlag === undefined || limitFlag === true ? Math.min(wanted, 30000) : Math.min(limit, wanted)
     }
     const before = flag('before', undefined)
     const after = flag('after', undefined)
@@ -470,7 +565,37 @@ try {
       })),
     }
     const outPath = flag('out', undefined)
-    if (outPath !== undefined && outPath !== true) {
+    const chunkSize = Number(flag('chunk', 0))
+    if (outPath !== undefined && outPath !== true && chunkSize > 0) {
+      // One connection reads everything, then the batch is split into files small enough for a
+      // subagent to summarise: that is what lets a six-figure unread window be covered at all.
+      const dir = resolve(String(outPath))
+      await mkdir(dir, { recursive: true })
+      const parts = []
+      for (let index = 0; index < payload.messages.length; index += chunkSize) {
+        const slice = payload.messages.slice(index, index + chunkSize)
+        const name = `part-${String(parts.length + 1).padStart(3, '0')}.md`
+        const header = `# 第 ${parts.length + 1} 段 (#${slice[0].id} .. #${slice.at(-1).id})\n\n`
+        await writeFile(join(dir, name), header + slice.map(compactLine).join('\n') + '\n', 'utf8')
+        parts.push({
+          file: name,
+          from: slice[0].id,
+          to: slice.at(-1).id,
+          count: slice.length,
+          time: slice[0].time ?? '',
+        })
+      }
+      const first = page.messages[0]
+      await writeFile(join(dir, 'index.json'), `${JSON.stringify({
+        chat: payload.chat,
+        total: payload.count,
+        hasMore: payload.hasMore,
+        chunkSize,
+        parts,
+      }, null, 2)}\n`, 'utf8')
+      console.log(`${dir} total=${payload.count} parts=${parts.length} hasMore=${payload.hasMore}${first === undefined ? '' : ` chat=${first.chat.title}`}`)
+      console.log(`最新 ${parts[0]?.time ?? '-'} 最早 ${parts.at(-1)?.time ?? '-'}`)
+    } else if (outPath !== undefined && outPath !== true) {
       // One connection for the whole batch: several concurrent clients trip FloodWait.
       const target = resolve(String(outPath))
       await mkdir(dirname(target), { recursive: true })

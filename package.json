@@ -1,6 +1,6 @@
 {
   "name": "dsh-im-telegram-userbot",
-  "version": "0.11.3",
+  "version": "0.12.0",
   "description": "Telegram MTProto userbot adapter for DeepSeek Harness's IM connector (@deepseek-ai/dsh-im)",
   "license": "MIT",
   "private": true,

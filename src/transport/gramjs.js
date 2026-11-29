@@ -83,7 +83,7 @@ const CAPTION_LIMIT = 1000
 /** Messages one history request may ask the platform for. */
 const PAGE_LIMIT = 100
 /** Messages one `messages` call returns at most, across pages. */
-const MAX_HISTORY = 5000
+const MAX_HISTORY = 30000
 /** How long an uploaded buffer stays available for a retried send. */
 const UPLOAD_TTL_MS = 60 * 60 * 1000
 /** gramjs entity classes → the platform entity vocabulary the decoder reads. */
@@ -384,8 +384,13 @@ export class GramjsTransport {
    */
   async describe(message) {
     const chatId = peerId(message.peerId)
-    const chat = await this.#entity(message.peerId)
-    const sender = message.senderId === undefined ? null : await this.#entity(message.senderId)
+    // A paged read already ships its senders alongside the messages, so the resolved objects are
+    // reused instead of asking the platform once per message; that per-message lookup is what
+    // turned a 2500-message page into minutes of round trips.
+    const chat = message.chat ?? await this.#entity(message.peerId)
+    const sender = message.senderId === undefined
+      ? null
+      : message.sender ?? await this.#entity(message.senderId)
     const described = {
       id: num(message.id),
       date: (num(message.date) ?? 0) * 1000,
