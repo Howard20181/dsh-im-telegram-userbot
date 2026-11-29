@@ -578,6 +578,53 @@ try {
       console.log(`${resolve(String(out))} ${file.mime} ${file.data.length} bytes${file.emoji === undefined ? '' : ` emoji=${JSON.stringify(file.emoji)}`}`)
       console.log('用 read_image 看一眼再决定发不发；动图/动画贴纸用 ffmpeg 抽帧')
     }
+  } else if (command === 'rights') {
+    const chatId = chatIdOf(chatArg)
+    const rights = await transport.rights(chatId)
+    const granted = Object.keys(rights.rights)
+    if (json) {
+      console.log(JSON.stringify(rights, null, 2))
+    } else {
+      console.log(`角色：${rights.role}${rights.creator ? '（创建者）' : ''}${rights.rank === '' ? '' : ` 头衔=${JSON.stringify(rights.rank)}`}`)
+      console.log(`权限：${granted.length === 0 ? '（无管理权限，只能管自己的消息）' : granted.join(', ')}`)
+      const can = name => (rights.creator || rights.rights[name] === true)
+      console.log(`删他人消息：${can('deleteMessages') ? '可以' : '不行'}`)
+      console.log(`禁言/踢人：${can('banUsers') ? '可以' : '不行'}`)
+      console.log(`置顶：${can('pinMessages') ? '可以' : '不行'}`)
+      console.log(`邀请：${can('inviteUsers') ? '可以' : '不行'}`)
+      console.log(`改群信息：${can('changeInfo') ? '可以' : '不行'}`)
+    }
+  } else if (command === 'ban' || command === 'unban') {
+    const chatId = chatIdOf(chatArg)
+    const userFlag = flag('user', undefined)
+    if (userFlag === undefined || userFlag === true) fail('需要 --user <用户 id 或 @username>')
+    const mode = command === 'unban' ? 'release' : String(flag('mode', 'mute'))
+    if (!['mute', 'kick', 'release'].includes(mode)) fail('--mode 只能是 mute、kick 或 release')
+    const until = flag('until', undefined)
+    const untilSeconds = until === undefined || until === true ? 0 : Number(until)
+    if (flag('send', false) !== true) {
+      console.log(`[dry-run] 将对 ${userFlag} 在 ${chatId} 执行 ${mode}${untilSeconds > 0 ? `，${untilSeconds} 秒后自动解除` : '，永久'}`)
+      console.log('加 --send 才真正执行')
+    } else {
+      await transport.restrict({
+        chatId,
+        userId: String(userFlag),
+        mode,
+        ...(untilSeconds > 0 ? { until: untilSeconds } : {}),
+      })
+      console.log(`已执行 ${mode}：${userFlag}`)
+    }
+  } else if (command === 'pin') {
+    const chatId = chatIdOf(chatArg)
+    if (idArg === undefined || idArg === true) fail('需要 --id <消息编号>')
+    const unpin = flag('unpin', false) === true
+    if (flag('send', false) !== true) {
+      console.log(`[dry-run] 将${unpin ? '取消置顶' : '置顶'} ${chatId} 的 #${idArg}`)
+      console.log('加 --send 才真正执行')
+    } else {
+      await transport.pin({ chatId, messageId: Number(idArg), unpin, silent: flag('silent', false) === true })
+      console.log(`已${unpin ? '取消置顶' : '置顶'} #${idArg}`)
+    }
   } else if (command === 'edit') {
     const chatId = chatIdOf(chatArg)
     if (idArg === undefined || idArg === true) fail('需要 --id <要编辑的消息编号>')
