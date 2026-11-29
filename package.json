@@ -4,6 +4,22 @@
   "description": "Telegram MTProto userbot adapter for DeepSeek Harness's IM connector (@deepseek-ai/dsh-im)",
   "license": "MIT",
   "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Howard20181/dsh-im-telegram-userbot.git"
+  },
+  "homepage": "https://github.com/Howard20181/dsh-im-telegram-userbot#readme",
+  "bugs": {
+    "url": "https://github.com/Howard20181/dsh-im-telegram-userbot/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "cordis",
+    "telegram",
+    "mtproto",
+    "userbot"
+  ],
   "type": "module",
   "main": "src/index.js",
   "exports": {
