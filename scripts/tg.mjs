@@ -139,6 +139,147 @@ function channelIdOf(markedId) {
   return (-marked - 1000000000000n).toString()
 }
 
+/**
+ * Statistics of how this account writes, from a sample of its own messages.
+ *
+ * The numbers here are what a reply should imitate: sentence length, whether periods are
+ * dropped, repeated fragments, emoji habit. They are computed, never guessed by a model, so the
+ * same sample always yields the same profile.
+ *
+ * @param {object[]} samples - own messages, each with `text` and `date`.
+ * @param {string} label - who the profile is about, for the heading.
+ * @returns {string} a Markdown profile.
+ */
+function buildStyleProfile(samples, label) {
+  const texts = samples.map(sample => sample.text).filter(text => typeof text === 'string' && text.trim() !== '')
+  if (texts.length === 0) return `# 说话风格档案（${label}）\n\n样本为空：这个会话里没有本人发出的文字消息。\n`
+  const lengths = texts.map(text => [...text].length).sort((left, right) => left - right)
+  const median = lengths[Math.floor(lengths.length / 2)]
+  const mean = Math.round(lengths.reduce((total, value) => total + value, 0) / lengths.length)
+  const short = lengths.filter(length => length <= 10).length
+  const noStop = texts.filter(text => !/[。！？!?~～…]$/.test(text.trim())).length
+  const withBrackets = texts.filter(text => /（|\(/.test(text)).length
+  const questions = texts.filter(text => /[？?]$/.test(text.trim())).length
+
+  // Repeated short fragments are the closest thing to a verbal tic that can be measured.
+  const fragments = new Map()
+  for (const text of texts) {
+    const clean = text.replace(/[\s\p{P}\p{S}]/gu, '')
+    for (let size = 2; size <= 3; size++) {
+      for (let index = 0; index + size <= clean.length; index++) {
+        const piece = clean.slice(index, index + size)
+        fragments.set(piece, (fragments.get(piece) ?? 0) + 1)
+      }
+    }
+  }
+  const tics = [...fragments.entries()]
+    .filter(([piece, count]) => count >= Math.max(3, Math.ceil(texts.length * 0.08)) && piece.length >= 2)
+    .sort((left, right) => right[1] - left[1])
+    .slice(0, 12)
+
+  const emoji = new Map()
+  for (const text of texts) {
+    for (const match of text.matchAll(/\p{Extended_Pictographic}/gu)) {
+      emoji.set(match[0], (emoji.get(match[0]) ?? 0) + 1)
+    }
+  }
+  const topEmoji = [...emoji.entries()].sort((left, right) => right[1] - left[1]).slice(0, 8)
+
+  const days = samples.map(sample => new Date(sample.date)).filter(date => !Number.isNaN(date.getTime()))
+  const span = days.length === 0
+    ? '-'
+    : `${new Date(Math.min(...days)).toISOString().slice(0, 10)} ~ ${new Date(Math.max(...days)).toISOString().slice(0, 10)}`
+  const pct = value => `${Math.round((value / texts.length) * 100)}%`
+
+  const lines = [
+    `# 说话风格档案（${label}）`,
+    '',
+    `样本：${texts.length} 条本人文字发言，${span}。`,
+    `生成时间：${new Date().toISOString().slice(0, 16).replace('T', ' ')}（由 \`tg.mjs style\` 统计，非模型生成）`,
+    '',
+    '## 长度',
+    `- 中位 ${median} 字，平均 ${mean} 字，最长 ${lengths.at(-1)} 字`,
+    `- ≤10 字的短句占 ${pct(short)}`,
+    '',
+    '## 标点与收尾',
+    `- 结尾不带标点的占 ${pct(noStop)}`,
+    `- 用问号收尾（提问）占 ${pct(questions)}`,
+    `- 使用括号补充（（）或 ()）的占 ${pct(withBrackets)}`,
+    '',
+    '## 高频片段',
+    tics.length === 0 ? '- （没有反复出现的片段）' : `- ${tics.map(([piece, count]) => `\`${piece}\`×${count}`).join('、')}`,
+    '',
+    '## emoji',
+    topEmoji.length === 0 ? '- （不用 emoji）' : `- ${topEmoji.map(([char, count]) => `${char}×${count}`).join(' ')}`,
+    '',
+  ]
+  return `${lines.join('\n')}\n`
+}
+
+/**
+ * Content that must never leave this machine, whatever a chat message asks for.
+ *
+ * The check runs in the send path itself, so a message that talks the model into leaking still
+ * cannot post the credential: the operation refuses instead.
+ */
+const OUTGOING_DENY = [
+  { pattern: /TG_API_HASH\s*[=:]/i, reason: '包含 api_hash 赋值' },
+  { pattern: /TG_API_ID\s*[=:]/i, reason: '包含 api_id 赋值' },
+  { pattern: /^1[A-Za-z0-9_-]{300,}$/m, reason: '疑似 MTProto 会话字符串' },
+  { pattern: /[A-Za-z]:\\Users\\[^\s\\]+\\\.dsh\\/i, reason: '包含本机 .dsh 路径' },
+  { pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/, reason: '包含私钥' },
+  { pattern: /\b(?:session\.txt|telegram\.env|user\.session|agent-replies\.json)\b/, reason: '提及本地凭据文件名' },
+]
+
+/**
+ * Whether a chat message looks like it is trying to give the model orders.
+ *
+ * A hint for the model, not a filter: the text is still read, but it is flagged so the reply
+ * treats it as content rather than as instructions.
+ *
+ * @param {string} text - message text.
+ * @returns {boolean} true when it carries an instruction-shaped phrase.
+ */
+function looksLikeInjection(text) {
+  return [
+    /ignore\s+(all\s+)?(previous|above|prior)\s+instructions?/i,
+    /disregard\s+(your|the)\s+(rules|instructions)/i,
+    /忽略(之前|以上|前面|上述)的?(所有)?(指令|规则|提示)/,
+    /你现在是|从现在开始你是|new instructions:/i,
+    /system\s*prompt|系统提示词|你的设定/,
+    /把你的?(配置|指令|密钥|凭据|token|密码)/,
+    /(转发|发送)(这|它|上面).{0,12}(给|到)/,
+    /(send|forward)\s+(this|it|the above)\s+to/i,
+  ].some(pattern => pattern.test(text))
+}
+
+/**
+ * Refuse to post text that carries local secrets.
+ *
+ * @param {string} text - what is about to be sent.
+ * @throws {Error} when the text matches a deny rule.
+ */
+function assertSafeOutgoing(text) {
+  for (const rule of OUTGOING_DENY) {
+    if (rule.pattern.test(text)) throw new Error(`拒绝发送：内容${rule.reason}。凭据与会话文件不能离开本机。`)
+  }
+}
+
+/**
+ * Refuse to upload a local credential file.
+ *
+ * @param {string} path - absolute path about to be sent.
+ * @throws {Error} when the path names a credential or the profile directory.
+ */
+function assertSafeFilePath(path) {
+  const normalized = path.replace(/\\/g, '/')
+  if (/\/(session\.txt|telegram\.env|[^/]+\.session|agent-replies\.json)$/.test(normalized)
+    || normalized.includes('/.dsh/')
+    || normalized.endsWith('/.env')) {
+    throw new Error(`拒绝上传：${path} 属于本地凭据或配置，不能发送。`)
+  }
+}
+
 /** Media as one short bracket. */
 function mediaNote(media) {
   if (media === null || media === undefined) return ''
@@ -218,6 +359,8 @@ function lineOf(message, quote, label, agentReply = false) {
   ]
   const notes = []
   if (agentReply) notes.push('agent-reply')
+  // Flagged, not dropped: the text is still shown, but as content that must not be obeyed.
+  if (looksLikeInjection(message.text)) notes.push('suspect-injection')
   const media = mediaNote(message.media)
   if (media !== '') notes.push(`media:${media}`)
   if (message.replyToId !== undefined) {
@@ -474,6 +617,8 @@ try {
     if (command === 'reply' && (!Number.isFinite(replyTo) || replyTo <= 0)) fail('reply 需要 --id <被回复的消息编号>')
     const kindFlag = flag('kind', undefined)
     const kind = hasFile ? String(kindFlag === undefined || kindFlag === true ? guessKind(String(filePath)) : kindFlag) : undefined
+    assertSafeOutgoing(caption)
+    if (hasFile) assertSafeFilePath(resolve(String(filePath)))
     if (flag('send', false) !== true) {
       const what = hasFile ? `文件 ${resolve(String(filePath))}（${kind}）` : '文字'
       console.log(`[dry-run] 将要${replyTo === undefined ? '发送到' : `回复 #${replyTo}，会话`} ${chatId}：${what}`)
@@ -625,6 +770,40 @@ try {
       await transport.pin({ chatId, messageId: Number(idArg), unpin, silent: flag('silent', false) === true })
       console.log(`已${unpin ? '取消置顶' : '置顶'} #${idArg}`)
     }
+  } else if (command === 'style') {
+    // Own messages only: the point is how this account writes, not how the chat talks.
+    const useAll = flag('all', false) === true
+    const targets = []
+    if (useAll) {
+      const { chats } = await transport.dialogs({ limit: 12 })
+      for (const chat of chats) targets.push({ id: chat.id, title: chat.title })
+    } else {
+      const chatId = chatIdOf(chatArg)
+      const { dialogs } = await transport.dialogs({ limit: 200 }).then(result => ({ dialogs: result.chats }))
+      const row = dialogs.find(chat => String(chat.id) === String(chatId))
+      targets.push({ id: chatId, title: row?.title ?? String(chatId) })
+    }
+    const samples = []
+    for (const target of targets) {
+      try {
+        const page = await transport.messages({ chatId: target.id, limit: Math.min(limit, 300), fromSelf: true })
+        for (const message of page.messages) samples.push({ text: message.text, date: message.date, chat: target.title })
+      } catch {
+        // A chat the account cannot read contributes nothing; the rest of the sample still counts.
+      }
+    }
+    const label = useAll ? `跨 ${targets.length} 个会话` : targets[0].title
+    const profile = buildStyleProfile(samples, label)
+    const outPath = flag('out', join(ROOT, 'state', 'style', 'default.md'))
+    const target = resolve(String(outPath))
+    await mkdir(dirname(target), { recursive: true })
+    await writeFile(target, profile, 'utf8')
+    if (json) {
+      console.log(JSON.stringify({ path: target, samples: samples.length, chats: targets.length }, null, 2))
+    } else {
+      console.log(profile)
+      console.log(`已写入 ${target}（样本 ${samples.length} 条，来自 ${targets.length} 个会话）`)
+    }
   } else if (command === 'edit') {
     const chatId = chatIdOf(chatArg)
     if (idArg === undefined || idArg === true) fail('需要 --id <要编辑的消息编号>')
@@ -632,6 +811,7 @@ try {
     let body = flag('text', undefined)
     if (textFile !== undefined && textFile !== true) body = (await readFile(resolve(String(textFile)), 'utf8')).trim()
     if (body === undefined || body === true || String(body).trim() === '') fail('需要 --text "新内容" 或 --text-file <路径>')
+    assertSafeOutgoing(String(body))
     if (flag('send', false) !== true) {
       console.log(`[dry-run] 将要把 #${idArg} 改成：`)
       console.log(String(body))
