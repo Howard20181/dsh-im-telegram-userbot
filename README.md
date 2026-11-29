@@ -107,6 +107,50 @@ dsh plugin --profile <profile> add .\dsh-im-telegram-userbot-<version>.tgz
 凭据（`api_id` / `api_hash`）不在 profile 里，放在 `state/telegram.env`
 （适配器的 `secretsFile`，读取 `TG_API_ID` / `TG_API_HASH`）。
 
+### 切换账号
+
+一个账号 = 一个会话文件 = 一行适配器。日常有两个做法：
+
+**A. 换掉当前账号**（同一个 `bot.id`，`sources` 不用改）
+
+```powershell
+cd C:\dev\repo\dsh-im-telegram-userbot
+
+# 1) 准备另一个账号的会话（只需一次）
+node scripts\login.mjs --to state\accounts\work.txt
+#    或从已有的 Telethon 会话导入
+node scripts\import-session.mjs --from D:\other.session --to state\accounts\work.txt
+
+# 2) 看看有哪些、当前是哪个
+node scripts\use-session.mjs --list
+
+# 3) 切换
+node scripts\use-session.mjs work
+```
+
+适配器会盯着 `state/session.txt`（gramjs 传输），文件一换就自己重连，
+日志里出现 `the session file changed; reconnecting` 与 `switched to <id>`，**不用重启 DSH**。
+原来的会话留在 `state/accounts/` 里，切回去再执行一次 `use-session.mjs` 即可。
+
+**B. 同时挂多个账号**（每个账号独立 `bot.id`）
+
+再插一行，各自一份会话与标签：
+
+```yaml
+- insert:
+    - id: im-telegram-work
+      name: 'dsh-im-telegram-userbot'
+      config:
+        transport: gramjs
+        account: work
+        sessionStringFile: C:\dev\repo\dsh-im-telegram-userbot\state\accounts\work.txt
+        projectDir: C:\dev\repo\dsh-im-telegram-userbot
+        secretsFile: C:\dev\repo\dsh-im-telegram-userbot\state\telegram.env
+```
+
+`account: work` 让 `bot.id` 变成 `telegram:work`；`dsh-im` 的 `sources[].bot` 要写这个值，
+就能按群决定用哪个账号应答。
+
 ### 配置项
 
 | 键 | 默认 | 说明 |
