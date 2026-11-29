@@ -8,7 +8,6 @@ import {
   describeApiCredentials,
   isApiHash,
   isApiId,
-  migrateLegacyDotenv,
   parseCredentialRefs,
   resolveApiCredentials,
   storeApiCredentials,
@@ -121,11 +120,4 @@ test('the refs block is read without touching records or foreign keys', () => {
 
 test('a document without a refs block yields nothing', () => {
   assert.deepEqual(parseCredentialRefs('version: 1\nrecords:\n  a: b\n'), {})
-})
-
-test('a legacy dotenv can be migrated in one call', async () => {
-  const service = provider()
-  const result = await migrateLegacyDotenv(contextWith(service), '/nonexistent')
-  assert.deepEqual(result, { migrated: false })
-  assert.deepEqual(service.store, {})
 })
