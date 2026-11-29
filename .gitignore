@@ -16,3 +16,8 @@ logs/
 .spike/node_modules/
 .spike/telethon.session
 state/accounts/
+
+# 抓取的真实群媒体与临时探针，绝不入库
+.spike/
+.git-commit-msg.txt
+
