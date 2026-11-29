@@ -15,3 +15,4 @@ logs/
 
 .spike/node_modules/
 .spike/telethon.session
+state/accounts/

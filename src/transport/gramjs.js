@@ -16,6 +16,7 @@
 
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import { watch } from 'node:fs'
 
 import { Api, TelegramClient } from 'telegram'
 import { CustomFile } from 'telegram/client/uploads.js'
@@ -35,6 +36,25 @@ function num(value) {
   if (typeof value?.toJSNumber === 'function') return value.toJSNumber()
   const parsed = Number(value)
   return Number.isFinite(parsed) ? parsed : undefined
+}
+
+/**
+ * Read one gramjs getter without letting its internals fail the whole message.
+ *
+ * Some document attributes make `message.file.width` throw inside gramjs (`_fromAttr` calls an
+ * `instanceof` on a class that is not exported in that context), and a sticker must still be
+ * described as a sticker rather than dropping the message.
+ *
+ * @param {object} object - the message or file.
+ * @param {string} key - the property to read.
+ * @returns {unknown} its value, or undefined when reading it throws.
+ */
+function safe(object, key) {
+  try {
+    return object?.[key]
+  } catch {
+    return undefined
+  }
 }
 
 /**
@@ -162,6 +182,22 @@ export class GramjsTransport {
     this.entities = new Map()
     this.uploads = new Map()
     this.handler = null
+    /** Watcher on the session file: dropping in another session switches the account. */
+    this.watcher = null
+    this.listeners = new Set()
+    this.reconnecting = null
+  }
+
+  /**
+   * Follow account switches: the handler receives the new session status whenever the
+   * session file changes and the transport reconnects with it.
+   *
+   * @param {(status: object) => void} listener - called after each successful switch.
+   * @returns {() => void} stops following.
+   */
+  onSessionChange(listener) {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
   }
 
   /** The account identity, in the shape every transport reports. */
@@ -218,11 +254,57 @@ export class GramjsTransport {
     this.client.addEventHandler(this.handler, new NewMessage({ incoming: true }))
     this.error = ''
     this.ctx.logger.info(`[telegram] connected as ${this.#me().id} (@${this.#me().username || '-'})`)
+    this.#watchSession()
     return this.status()
+  }
+
+  /** Reconnect when the session file is replaced, so switching accounts needs no reload. */
+  #watchSession() {
+    if (this.watcher !== null) return
+    try {
+      this.watcher = watch(this.config.sessionStringFile, () => { void this.reconnect() })
+      this.watcher.on('error', () => { /* a missing file is reported by the next start */ })
+    } catch {
+      // The file cannot be watched here; switching then needs a reload, which the docs say.
+      this.watcher = null
+    }
+  }
+
+  /**
+   * Re-read the session file and adopt whatever account it holds.
+   *
+   * @returns {Promise<object>} the status after the switch.
+   */
+  async reconnect() {
+    // Editor saves and file copies fire several events; one reconnect per burst is enough.
+    this.reconnecting ??= (async () => {
+      await new Promise(resolve => setTimeout(resolve, 500))
+      const previous = this.me === null ? '' : String(num(this.me.id))
+      this.ctx.logger.info('[telegram] the session file changed; reconnecting')
+      await this.stop()
+      const status = await this.start()
+      const current = status.me === null ? '' : String(status.me.id)
+      if (status.me !== null && current !== previous) {
+        this.ctx.logger.info(`[telegram] switched to ${current} (@${status.me.username || '-'})`)
+      }
+      for (const listener of this.listeners) {
+        try {
+          listener(status)
+        } catch (error) {
+          this.ctx.logger.warn(`[telegram] session listener failed: ${error?.message ?? error}`)
+        }
+      }
+      return status
+    })().finally(() => { this.reconnecting = null })
+    return this.reconnecting
   }
 
   /** Drop the client and its handler. */
   async stop() {
+    if (this.watcher !== null) {
+      this.watcher.close()
+      this.watcher = null
+    }
     const client = this.client
     this.client = null
     this.me = null
@@ -338,21 +420,21 @@ export class GramjsTransport {
 
   /** Media metadata in the daemon's vocabulary, or null. */
   #media(message) {
-    const file = message.file
+    const file = safe(message, 'file')
     let kind
-    if (message.photo !== undefined) kind = 'photo'
-    else if (message.sticker !== undefined) kind = 'sticker'
-    else if (message.gif !== undefined) kind = 'animation'
-    else if (message.videoNote !== undefined) kind = 'video_note'
-    else if (message.video !== undefined) kind = 'video'
-    else if (message.voice !== undefined) kind = 'voice'
-    else if (message.audio !== undefined) kind = 'audio'
-    else if (message.document !== undefined) kind = 'document'
+    if (safe(message, 'photo') !== undefined) kind = 'photo'
+    else if (safe(message, 'sticker') !== undefined) kind = 'sticker'
+    else if (safe(message, 'gif') !== undefined) kind = 'animation'
+    else if (safe(message, 'videoNote') !== undefined) kind = 'video_note'
+    else if (safe(message, 'video') !== undefined) kind = 'video'
+    else if (safe(message, 'voice') !== undefined) kind = 'voice'
+    else if (safe(message, 'audio') !== undefined) kind = 'audio'
+    else if (safe(message, 'document') !== undefined) kind = 'document'
     else return null
     const media = { kind }
     for (const [key, value] of [
-      ['name', file?.name], ['mime', file?.mimeType], ['size', file?.size],
-      ['width', file?.width], ['height', file?.height], ['duration', file?.duration],
+      ['name', safe(file, 'name')], ['mime', safe(file, 'mimeType')], ['size', safe(file, 'size')],
+      ['width', safe(file, 'width')], ['height', safe(file, 'height')], ['duration', safe(file, 'duration')],
     ]) {
       if (value !== undefined && value !== null && value !== 0) media[key] = value
     }
