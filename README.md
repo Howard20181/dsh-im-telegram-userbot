@@ -109,7 +109,19 @@ dsh plugin --profile <profile> add .\dsh-im-telegram-userbot-<version>.tgz
 
 ### 切换账号
 
-一个账号 = 一个会话文件 = 一行适配器。日常有两个做法：
+**在 DSH 里切**（推荐）：插件页 → 本插件 → 卡片上每个准备好的账号都有一颗「切换到 <名字>」按钮。
+
+1. 先把账号放进 `state/accounts/`（每个账号一个 `.txt`，只需一次）：
+
+   ```powershell
+   node scripts\login.mjs --to state\accounts\work.txt
+   node scripts\import-session.mjs --from D:\other.session --to state\accounts\work.txt
+   ```
+
+2. 回到卡片：目录一变，卡片自动多出「切换到 work」；点它 → 状态变「正在切换到 work」→ 完成后面板
+   「已连接 <账号>」，备注里显示 `会话文件：work`。全程不用改配置、不用重启 DSH。
+
+命令行等价（同一套逻辑）：
 
 **A. 换掉当前账号**（同一个 `bot.id`，`sources` 不用改）
 
