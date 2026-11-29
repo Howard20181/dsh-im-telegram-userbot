@@ -379,3 +379,87 @@ test('sticker bytes can be fetched before sending, with the emoji as a hint', as
   assert.equal(file.emoji, '💤')
   assert.equal(file.data.length, bytes.length)
 })
+
+test('rights report the granted bits, not a single admin flag', async () => {
+  const transport = transportWith({
+    getEntity: async () => group,
+    invoke: async () => ({
+      participant: {
+        className: 'ChannelParticipantAdmin',
+        rank: '看门狗',
+        adminRights: { deleteMessages: true, banUsers: false, pinMessages: false },
+      },
+    }),
+  })
+  const rights = await transport.rights(-1000000001001)
+  assert.equal(rights.role, 'ChannelParticipantAdmin')
+  assert.equal(rights.rank, '看门狗')
+  assert.equal(rights.creator, false)
+  assert.deepEqual(rights.rights, { deleteMessages: true })
+})
+
+test('a creator holds every right by role', async () => {
+  const transport = transportWith({
+    getEntity: async () => group,
+    invoke: async () => ({ participant: { className: 'ChannelParticipantCreator', rank: '主人' } }),
+  })
+  const rights = await transport.rights(-1000000001001)
+  assert.equal(rights.creator, true)
+  assert.deepEqual(rights.rights, {})
+})
+
+test('restrict resolves a bare member id through the member list', async () => {
+  const applied = []
+  const transport = transportWith({
+    getEntity: async () => group,
+    getInputEntity: async value => {
+      if (typeof value === 'number') throw new Error('unknown peer')
+      return { className: 'InputPeerUser', userId: 42 }
+    },
+    getParticipants: async () => [{ id: 42, username: 'ann' }],
+    invoke: async request => { applied.push(request); return {} },
+  })
+  await transport.restrict({ chatId: -1000000001001, userId: 42, mode: 'mute', until: 60 })
+  assert.equal(applied[0].className, 'channels.EditBanned')
+  assert.equal(applied[0].bannedRights.sendMessages, true)
+  assert.equal(applied[0].bannedRights.viewMessages, undefined)
+  assert.ok(applied[0].bannedRights.untilDate > 0)
+})
+
+test('a kick also denies seeing the chat, and release clears everything', async () => {
+  const applied = []
+  const transport = transportWith({
+    getEntity: async () => group,
+    getInputEntity: async () => ({ className: 'InputPeerUser', userId: 42 }),
+    invoke: async request => { applied.push(request); return {} },
+  })
+  await transport.restrict({ chatId: -1000000001001, userId: 42, mode: 'kick' })
+  assert.equal(applied[0].bannedRights.viewMessages, true)
+  await transport.restrict({ chatId: -1000000001001, userId: 42, mode: 'release' })
+  assert.equal(applied[1].bannedRights.sendMessages, undefined)
+})
+
+test('restrict refuses a user the chat does not contain', async () => {
+  const transport = transportWith({
+    getEntity: async () => group,
+    getInputEntity: async () => { throw new Error('unknown peer') },
+    getParticipants: async () => [{ id: 7, username: 'other' }],
+  })
+  await assert.rejects(
+    () => transport.restrict({ chatId: -1000000001001, userId: 42 }),
+    error => error instanceof TransportError && error.code === 'not_found',
+  )
+})
+
+test('pin and unpin go through UpdatePinnedMessage', async () => {
+  const applied = []
+  const transport = transportWith({
+    getEntity: async () => group,
+    invoke: async request => { applied.push(request); return {} },
+  })
+  await transport.pin({ chatId: -1000000001001, messageId: 9 })
+  assert.equal(applied[0].className, 'messages.UpdatePinnedMessage')
+  assert.equal(applied[0].id, 9)
+  await transport.pin({ chatId: -1000000001001, messageId: 9, unpin: true })
+  assert.equal(applied[1].unpin, true)
+})

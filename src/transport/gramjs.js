@@ -731,6 +731,101 @@ export class GramjsTransport {
   }
 
   /**
+   * What this account may do in a chat, and under which role.
+   *
+   * Administration is granted per right, not per "is admin": a moderator may hold only
+   * `deleteMessages`, and every admin call is refused without the matching right.
+   *
+   * @param {number} chatId - the chat.
+   * @returns {Promise<{role: string, rank: string, creator: boolean, rights: object}>} the grant.
+   */
+  async rights(chatId) {
+    const entity = await this.#call(() => this.client.getEntity(chatId))
+    const participant = await this.#call(() => this.client.invoke(new Api.channels.GetParticipant({
+      channel: entity,
+      participant: 'me',
+    })))
+    const self = participant.participant
+    const admin = self.adminRights
+    return {
+      role: self.className,
+      rank: self.rank ?? '',
+      creator: self.className === 'ChannelParticipantCreator',
+      rights: admin === undefined
+        ? {}
+        : Object.fromEntries(Object.entries(admin).filter(([, value]) => value === true)),
+    }
+  }
+
+  /**
+   * Restrict or release one member.
+   *
+   * @param {{ chatId: number, userId: number|string, mode?: 'mute'|'kick'|'release', until?: number }} body - the change.
+   * @returns {Promise<{userId: number|string, mode: string}>} what was applied.
+   */
+  async restrict(body) {
+    const entity = await this.#call(() => this.client.getEntity(body.chatId))
+    const mode = body.mode ?? 'mute'
+    const untilDate = body.until === undefined ? 0 : Math.floor(Date.now() / 1000) + body.until
+    const target = await this.#memberInput(entity, body.userId)
+    const denied = mode === 'release' ? {} : {
+      sendMessages: true, sendMedia: true, sendStickers: true, sendGifs: true,
+      sendGames: true, sendInline: true, embedLinks: true, sendPolls: true,
+      changeInfo: true, inviteUsers: true, pinMessages: true,
+      ...(mode === 'kick' ? { viewMessages: true } : {}),
+    }
+    await this.#call(() => this.client.invoke(new Api.channels.EditBanned({
+      channel: entity,
+      participant: target,
+      bannedRights: new Api.ChatBannedRights({ ...denied, untilDate }),
+    })))
+    return { userId: body.userId, mode }
+  }
+
+  /**
+   * Resolve a member to an input peer.
+   *
+   * A bare user id needs the account's `accessHash`, which only the chat's own member list
+   * carries, so the member list is the fallback when the id was never seen before.
+   *
+   * @param {object} entity - the chat entity.
+   * @param {number|string} userId - numeric id or `@username`.
+   * @returns {Promise<object>} the input peer.
+   * @throws {TransportError} when the chat has no such member.
+   */
+  async #memberInput(entity, userId) {
+    try {
+      return await this.client.getInputEntity(userId)
+    } catch {
+      // Fall back to the chat's member list, which carries the access hash.
+    }
+    const wanted = String(userId).replace(/^@/, '').toLowerCase()
+    const users = await this.#call(() => this.client.getParticipants(entity, { limit: 200 }))
+    const found = users.find(user => String(user.id) === wanted || String(user.username ?? '').toLowerCase() === wanted)
+    if (found === undefined) {
+      throw new TransportError('not_found', `群成员里没有 ${userId}（只在该群成员中查找）`)
+    }
+    return this.client.getInputEntity(found)
+  }
+
+  /**
+   * Pin or unpin one message.
+   *
+   * @param {{ chatId: number, messageId: number, unpin?: boolean, silent?: boolean }} body - the change.
+   * @returns {Promise<{messageId: number}>} the affected message.
+   */
+  async pin(body) {
+    const entity = await this.#call(() => this.client.getEntity(body.chatId))
+    await this.#call(() => this.client.invoke(new Api.messages.UpdatePinnedMessage({
+      peer: entity,
+      id: body.messageId,
+      silent: body.silent === true,
+      unpin: body.unpin === true,
+    })))
+    return { messageId: body.messageId }
+  }
+
+  /**
    * Rewrite one of this account's messages.
    *
    * @param {{ chatId: number, messageId: number, html?: string, text?: string }} body - new content.

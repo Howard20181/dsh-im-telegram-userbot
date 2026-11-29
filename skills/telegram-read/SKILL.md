@@ -41,6 +41,10 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 | `gif-file [--index N] [--out PATH]` | 下载收藏动图 |
 | `send-sticker --chat <id> --set <shortName> [--index N] [--send]` | 直接发贴纸（保持贴纸形态） |
 | `send-gif --chat <id> [--index N] [--send]` | 直接发动图 |
+| `forward --chat <目标> --from <来源> --id ID [--send]` | 转发已有消息 |
+| `rights --chat <id> [--json]` | 本账号在这个群的权限位与角色 |
+| `ban --chat <id> --user <id\|@user> [--mode mute\|kick\|release] [--until 秒] [--send]` | 禁言 / 踢出 / 解除 |
+| `pin --chat <id> --id ID [--unpin] [--silent] [--send]` | 置顶 / 取消置顶 |
 
 `--chat` 接受带符号的会话 id（超级群是 `-100…`）或公开群/频道的 `@username`。
 `--limit` 默认 100，单次最多 5000；超出的部分用 `--before` 继续往回翻。
@@ -202,6 +206,46 @@ node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs send-sticker --chat -100
 - 动图用 `gifs` 列出、`gif-file` 看清楚、`send-gif` 发出。
 - 发贴纸/动图不带文字；要配一句话就再发一条文字，或者用 `reply` 配文。
 - 收藏列表为空的账户就是没存过 GIF，不要假装有。
+
+## 群管
+
+用户会话能调用的管理接口和官方客户端是同一套，**但每个操作都受群里授予的具体权限位限制**，
+「是管理员」不等于什么都能做。
+
+**先查权限，再动手**：
+
+```powershell
+node C:\dev\repo\dsh-im-telegram-userbot\scripts\tg.mjs rights --chat -100…
+```
+
+```
+角色：ChannelParticipantAdmin
+权限：deleteMessages, other, deleteStories
+删他人消息：可以
+禁言/踢人：不行
+置顶：不行
+邀请：不行
+改群信息：不行
+```
+
+| 操作 | 需要的权限位 | 命令 |
+|---|---|---|
+| 删别人的消息 | `deleteMessages` | `delete --id N --send` |
+| 禁言 / 踢人 / 解除 | `banUsers`（创建者天然有） | `ban --user … --mode mute\|kick\|release` |
+| 置顶 | `pinMessages` | `pin --id N` |
+| 改群名、简介、头像 | `changeInfo` | 本工具未提供 |
+| 加人、生成邀请链接 | `inviteUsers` | 本工具未提供 |
+
+失败时 Telegram 返回 `CHAT_ADMIN_REQUIRED`，说明缺对应权限位——**如实转述缺哪一项**，
+不要让用户以为工具坏了，也不要反复重试。
+
+### 群管的使用边界
+
+- **禁言、踢人、改群设置一律先问用户**，即使权限齐全。这类操作不可逆、影响他人，且很容易搞错对象。
+- 删消息可以更宽：用户明确授权「清理违规内容」时，可以直接删并汇报删了哪些。
+- 动手前把对象核对清楚：`--user` 是数字 id 或 `@username`，只在该群成员里查找；
+  不确定是谁就用 `admins` / `read` 先确认。
+- 执行后读一条回执给用户（删了几条、谁被禁言到什么时候），不要只说「已完成」。
 
 ## 链接格式
 
