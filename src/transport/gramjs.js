@@ -200,6 +200,9 @@ export class GramjsTransport {
     return () => { this.listeners.delete(listener) }
   }
 
+  /** A new account can be signed in from a loopback page this transport owns. */
+  supportsNewAccountLogin = true
+
   /** The account identity, in the shape every transport reports. */
   #me() {
     if (this.me === null) return null

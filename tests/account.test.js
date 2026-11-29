@@ -27,6 +27,27 @@ test('a connected account reports who it is and the active session file', () => 
   assert.deepEqual(display.notes.map(note => note.text.zh), ['@tmpac', '会话文件：main'])
 })
 
+test('a connected account can still sign in another one', () => {
+  const display = present({
+    account: account(
+      { id: 42, name: 'Tmpac', username: 'tmpac' },
+      { canSignInNewAccount: true, accounts: [{ name: 'main', path: 'x', active: true }] },
+    ),
+  })
+  assert.deepEqual(display.buttons.map(button => button.command.operation), ['login', 'check'])
+  assert.equal(display.buttons[0].label.zh, '登录新账号')
+})
+
+test('a running sign-in offers the new-account page and a cancel', () => {
+  const display = present({
+    account: account(null, { canSignInNewAccount: true }),
+    operation: { id: 'op-3', kind: 'login', phase: 'connecting', cancellable: true, authorizationUrl: 'http://127.0.0.1:1/login?token=t' },
+  })
+  assert.equal(display.phase, 'connecting')
+  assert.equal(display.buttons[0].label.zh, '打开登录新账号页')
+  assert.deepEqual(display.buttons.map(button => button.command.kind), ['open', 'cancel'])
+})
+
 test('the sign-in button appears only where the transport offers a sign-in page', () => {
   const withPage = present({ account: account(null, { canLogin: true }) })
   assert.deepEqual(withPage.buttons.map(button => button.command.operation), ['connect', 'check'])

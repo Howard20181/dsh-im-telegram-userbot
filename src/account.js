@@ -14,6 +14,8 @@
  */
 
 import { AccountCatalog } from './accounts.js'
+import { LoginService } from './login-service.js'
+import { LoginServer } from './login-server.js'
 
 /** Localized text: the page renders every shipped language. */
 const text = (zh, en) => ({ zh, en })
@@ -29,7 +31,7 @@ const COPY = {
 }
 
 /** Operation ids that are not one account switch. */
-const FIXED_KINDS = new Set(['check', 'connect'])
+const FIXED_KINDS = new Set(['check', 'connect', 'login'])
 
 /** The operation kind for switching to one account. */
 const switchKind = name => `switch:${name}`
@@ -42,7 +44,8 @@ const switchKind = name => `switch:${name}`
  */
 export function registerAccount(bot) {
   const catalog = new AccountCatalog(bot.config, bot.logger)
-  const source = createSource(bot, catalog)
+  let remount = () => {}
+  const source = createSource(bot, catalog, () => remount())
   // The registry is mounted by a UI bundle, which may activate after this adapter: wait for the
   // service rather than reading it once from the store at construction time.
   bot.ctx.inject(['connectorAccounts'], scope => {
@@ -52,6 +55,7 @@ export function registerAccount(bot) {
     const mount = () => {
       dispose?.()
       const operations = [{ kind: 'check', notice: text('状态已刷新', 'Status refreshed') }]
+      if (source.canSignInNewAccount()) operations.push({ kind: 'login', notice: text('新账号已登录', 'New account signed in') })
       if (source.canLogin()) operations.push({ kind: 'connect', notice: text('已连接 Telegram', 'Telegram connected') })
       for (const account of source.accounts()) {
         if (!account.active) operations.push({ kind: switchKind(account.name), notice: text(`已切换到 ${account.name}`, `Switched to ${account.name}`) })
@@ -65,6 +69,7 @@ export function registerAccount(bot) {
         present: view => present(view),
       })
     }
+    remount = mount
     scope.effect(() => {
       const stopWatching = catalog.watch(() => {
         void source.reload().then(mount).catch(error => {
@@ -73,6 +78,7 @@ export function registerAccount(bot) {
       })
       mounted = source.reload().then(mount)
       return () => {
+        remount = () => {}
         stopWatching()
         dispose?.()
         dispose = null
@@ -89,13 +95,17 @@ export function registerAccount(bot) {
  *
  * @param {object} bot - the adapter.
  * @param {AccountCatalog} catalog - the prepared accounts.
+ * @param {() => void} onCatalogChange - called when the catalog gained an account.
  * @returns {object} a `ConnectorAccountSource` plus the catalog reads the registration needs.
  */
-function createSource(bot, catalog) {
+function createSource(bot, catalog, onCatalogChange) {
   /** @type {{ me: object|null, operation: object|null, result: object|null, error: string, accounts: object[], canLogin: boolean }} */
   let state = { me: null, operation: null, result: null, error: '', accounts: [], canLogin: false }
   const listeners = new Set()
   let sequence = 0
+  /** Started on the first `login` operation; it lives with the plugin, not the process. */
+  let loginServer = null
+  let loginService = null
 
   const publish = next => {
     state = { ...state, ...next }
@@ -192,6 +202,39 @@ function createSource(bot, catalog) {
     }
   }
 
+  /** Sign a *new* account in through the loopback page, then add it to the catalog. */
+  const signInNewAccount = async id => {
+    loginService ??= new LoginService(bot.config, bot.logger)
+    loginServer ??= new LoginServer(loginService, bot.logger)
+    const url = await loginServer.start()
+    publish({ operation: { id, kind: 'login', phase: 'connecting', cancellable: true, authorizationUrl: url }, error: '' })
+    // The page opens on a QR code, so signing in needs no typing unless the account uses 2FA.
+    void loginService.startQr().catch(error => {
+      publish({ error: error?.message ?? String(error) })
+    })
+    for (;;) {
+      await new Promise(resolve => setTimeout(resolve, 1500))
+      if (state.operation?.id !== id) return
+      const answer = loginService.status()
+      if (answer.state === 'authorized') {
+        await loginServer.stop()
+        // The new session is a catalog entry now: the card gains its switch button.
+        await reload().catch(() => null)
+        onCatalogChange()
+        publish({ error: '' })
+        settle('login', 'succeeded')
+        return
+      }
+      if (answer.state === 'failed') {
+        await loginServer.stop()
+        publish({ error: answer.error })
+        settle('login', 'failed', text(answer.error || '登录失败', answer.error || 'Login failed'))
+        return
+      }
+      if (answer.error) publish({ error: answer.error })
+    }
+  }
+
   return {
     snapshot: () => ({
       account: state,
@@ -206,6 +249,7 @@ function createSource(bot, catalog) {
     reload,
     accounts: () => state.accounts,
     canLogin: () => state.canLogin,
+    canSignInNewAccount: () => typeof bot.transport.supportsNewAccountLogin === 'boolean' && bot.transport.supportsNewAccountLogin,
     start: kind => {
       if (state.operation !== null) throw new Error('telegram: another account operation is running')
       if (!FIXED_KINDS.has(kind) && !kind.startsWith('switch:')) {
@@ -229,6 +273,13 @@ function createSource(bot, catalog) {
         void switchTo(kind.slice('switch:'.length), id)
         return id
       }
+      if (kind === 'login') {
+        void signInNewAccount(id).catch(error => {
+          publish({ error: error?.message ?? String(error) })
+          settle('login', 'failed', text(error?.message ?? String(error), error?.message ?? String(error)))
+        })
+        return id
+      }
       const url = bot.transport.loginUrl()
       if (url === null) {
         // The in-process transport has no browser page: the session file is the authorization.
@@ -242,6 +293,13 @@ function createSource(bot, catalog) {
     },
     cancel: async id => {
       if (state.operation?.id !== id) return
+      const kind = state.operation.kind
+      if (kind === 'login') {
+        await loginService?.reset().catch(() => {})
+        await loginServer?.stop().catch(() => {})
+        settle('login', 'cancelled')
+        return
+      }
       await bot.transport.cancelLogin().catch(() => {})
       settle('connect', 'cancelled')
     },
@@ -262,15 +320,28 @@ export function present(view) {
   const buttons = []
   if (busy) {
     if (operation.authorizationUrl !== undefined) {
-      buttons.push({ label: text('打开登录页', 'Open sign-in page'), command: { kind: 'open' }, variant: 'primary' })
+      buttons.push({
+        label: operation.kind === 'login'
+          ? text('打开登录新账号页', 'Open new-account page')
+          : text('打开登录页', 'Open sign-in page'),
+        command: { kind: 'open' },
+        variant: 'primary',
+      })
     }
     if (operation.cancellable) buttons.push({ label: text('取消', 'Cancel'), command: { kind: 'cancel' } })
   } else {
+    if (account.canSignInNewAccount) {
+      buttons.push({
+        label: text('登录新账号', 'Sign in another account'),
+        command: { kind: 'start', operation: 'login' },
+        variant: others.length === 0 && !connected ? 'primary' : undefined,
+      })
+    }
     for (const candidate of others) {
       buttons.push({
         label: text(`切换到 ${candidate.name}`, `Switch to ${candidate.name}`),
         command: { kind: 'start', operation: switchKind(candidate.name) },
-        ...(connected ? {} : { variant: 'primary' }),
+        ...(connected || account.canSignInNewAccount ? {} : { variant: 'primary' }),
       })
     }
     if (!connected && account.canLogin) {
@@ -279,13 +350,15 @@ export function present(view) {
     buttons.push({ label: text('检查', 'Check'), command: { kind: 'start', operation: 'check' } })
   }
   const phase = busy
-    ? (operation.kind === 'connect' ? 'connecting' : operation.kind.startsWith('switch:') ? 'connecting' : 'checking')
+    ? (operation.kind === 'check' ? 'checking' : 'connecting')
     : connected ? 'connected' : 'disconnected'
   const who = connected ? (account.me.name || account.me.username || account.me.id) : null
   const status = busy
     ? (operation.kind.startsWith('switch:')
       ? text(`正在切换到 ${operation.kind.slice('switch:'.length)}`, `Switching to ${operation.kind.slice('switch:'.length)}`)
-      : operation.kind === 'connect' ? text('等待浏览器登录', 'Waiting for the browser sign-in') : text('检查中', 'Checking'))
+      : operation.kind === 'login'
+        ? text('等待在浏览器里登录新账号', 'Waiting for the new account in the browser')
+        : operation.kind === 'connect' ? text('等待浏览器登录', 'Waiting for the browser sign-in') : text('检查中', 'Checking'))
     : connected ? text(`已连接 ${who}`, `Connected as ${who}`) : text('未登录', 'Not signed in')
   const notes = []
   if (connected && account.me.username) notes.push({ text: text(`@${account.me.username}`, `@${account.me.username}`) })

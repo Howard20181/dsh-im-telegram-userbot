@@ -22,6 +22,9 @@ export class DaemonTransport {
     this.config = config
   }
 
+  /** The daemon page signs in the configured account only, not a new one. */
+  supportsNewAccountLogin = false
+
   /** Spawn or attach to the daemon and read its session status. */
   async start() {
     const status = await this.client.start()
