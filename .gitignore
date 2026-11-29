@@ -12,3 +12,6 @@ state/
 logs/
 
 *.tgz
+
+.spike/node_modules/
+.spike/telethon.session

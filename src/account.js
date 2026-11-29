@@ -34,11 +34,6 @@ const COPY = {
  * @returns {() => void} disposer that withdraws the account.
  */
 export function registerAccount(bot) {
-  const registry = bot.ctx.get('connectorAccounts')
-  if (registry === undefined) {
-    bot.ctx.logger.debug?.('[telegram] connectorAccounts is not mounted; no Plugins page account')
-    return () => {}
-  }
   const source = createSource(bot)
   const registration = {
     key: 'telegram-userbot',
@@ -51,8 +46,12 @@ export function registerAccount(bot) {
     copy: COPY,
     present: view => present(view),
   }
-  // The registration belongs to this plugin's fiber: unloading it withdraws the account.
-  return bot.ctx.effect(() => registry.register(registration))
+  // The registry is mounted by a UI bundle, which may activate after this adapter: wait for the
+  // service rather than reading it once from the store at construction time. The registration
+  // belongs to this plugin's fiber, so unloading the adapter withdraws the account.
+  return bot.ctx.inject(['connectorAccounts'], scope => {
+    scope.effect(() => scope.connectorAccounts.register(registration))
+  })
 }
 
 /** The operation outcomes the page may start, and what they do. */

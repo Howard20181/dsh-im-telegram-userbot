@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import signal
+import socket
 import sys
 from pathlib import Path
 
@@ -48,8 +49,53 @@ def write_port_file(path: Path, port: int) -> None:
     temporary.replace(path)
 
 
+def running_port(state_file: Path) -> int | None:
+    """The port of a daemon that already published its state and still accepts connections."""
+    try:
+        port = int(json.loads(state_file.read_text(encoding='utf-8'))['port'])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    try:
+        with socket.create_connection(('127.0.0.1', port), timeout=0.6):
+            return port
+    except OSError:
+        return None
+
+
+def claim_singleton(state_file: Path) -> bool:
+    """Take the daemon lock, or report that another daemon already runs for this profile.
+
+    An adapter reload mounts its plugin twice, and both instances start a daemon: without this
+    lock the account would open two MTProto sessions and read every update twice.
+    """
+    lock = state_file.with_suffix('.lock')
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    for _ in range(2):
+        try:
+            handle = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            if running_port(state_file) is not None:
+                return False
+            # A crashed daemon left the lock behind.
+            lock.unlink(missing_ok=True)
+            continue
+        with os.fdopen(handle, 'w', encoding='utf-8') as written:
+            written.write(str(os.getpid()))
+        return True
+    return False
+
+
 async def run(settings: Settings) -> int:
     """Connect the session, serve HTTP until shutdown, then release everything."""
+    if settings.state_file is not None:
+        try:
+            claimed = claim_singleton(settings.state_file)
+        except OSError as error:
+            log.error('无法获取 daemon 单实例锁：%s', error)
+            return 1
+        if not claimed:
+            log.info('已有 daemon 在运行，本进程退出')
+            return 0
     buffer = EventBuffer(settings.event_buffer)
     service = UserbotService(settings, buffer)
     daemon = Daemon(settings, service, buffer)
@@ -72,6 +118,12 @@ async def run(settings: Settings) -> int:
     if settings.port_file is not None:
         settings.port_file.parent.mkdir(parents=True, exist_ok=True)
         write_port_file(settings.port_file, port)
+    if settings.state_file is not None:
+        # The adapter reuses this daemon across plugin reloads; the token is what it authenticates with.
+        settings.state_file.write_text(
+            json.dumps({'port': port, 'pid': os.getpid(), 'token': settings.token}),
+            encoding='utf-8',
+        )
     log.info('监听 http://%s:%d', settings.host, port)
 
     loop = asyncio.get_running_loop()
@@ -89,13 +141,18 @@ async def run(settings: Settings) -> int:
             await daemon.sweep_uploads()
 
     sweeper = asyncio.create_task(sweep())
+    watchdog = asyncio.create_task(daemon.watch_idle())
     try:
         await daemon.stop_event.wait()
     finally:
         log.info('正在退出')
         sweeper.cancel()
+        watchdog.cancel()
         if settings.port_file is not None:
             settings.port_file.unlink(missing_ok=True)
+        if settings.state_file is not None:
+            settings.state_file.unlink(missing_ok=True)
+            settings.state_file.with_suffix('.lock').unlink(missing_ok=True)
         await runner.cleanup()
         await service.close()
     return 0

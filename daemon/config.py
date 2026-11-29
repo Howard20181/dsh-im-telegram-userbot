@@ -48,6 +48,7 @@ class Settings:
     host: str
     port: int
     port_file: Path | None
+    state_file: Path | None
     log_file: Path | None
     media_dir: Path
     per_chat_rate: float
@@ -57,6 +58,7 @@ class Settings:
     event_buffer: int
     max_upload_bytes: int
     catch_up: bool
+    idle_timeout: float
 
 
 def load_settings(env: dict[str, str] | None = None) -> Settings:
@@ -74,6 +76,7 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
     # endpoints instead, so an operator can authorize the account from DSH.
     session = Path(_text(values, 'DSH_TG_SESSION')).expanduser()
     port_file = values.get('DSH_TG_PORT_FILE', '').strip()
+    state_file = values.get('DSH_TG_STATE_FILE', '').strip()
     log_file = values.get('DSH_TG_LOG_FILE', '').strip()
     media_dir = Path(_text(values, 'DSH_TG_MEDIA_DIR', str(Path(session).parent / 'media')))
     media_dir.mkdir(parents=True, exist_ok=True)
@@ -85,6 +88,7 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         host=_text(values, 'DSH_TG_HOST', '127.0.0.1'),
         port=int(_number(values, 'DSH_TG_PORT', 0)),
         port_file=Path(port_file) if port_file else None,
+        state_file=Path(state_file) if state_file else None,
         log_file=Path(log_file) if log_file else None,
         media_dir=media_dir,
         per_chat_rate=_number(values, 'DSH_TG_PER_CHAT_RATE', 1.0),
@@ -94,4 +98,5 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         event_buffer=int(_number(values, 'DSH_TG_EVENT_BUFFER', 2000)),
         max_upload_bytes=int(_number(values, 'DSH_TG_MAX_UPLOAD_BYTES', 2_000_000_000)),
         catch_up=values.get('DSH_TG_CATCH_UP', '1').strip() not in ('0', 'false', 'no'),
+        idle_timeout=_number(values, 'DSH_TG_IDLE_TIMEOUT', 300.0),
     )
