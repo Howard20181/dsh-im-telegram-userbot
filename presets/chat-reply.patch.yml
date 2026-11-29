@@ -1,0 +1,147 @@
+# 「聊天回复」模式：读群与私聊、按本人语气代回。
+#
+# 组合沿用 shipped 的 standard preset，只做两处改动：
+# 1. 去掉 plan mode —— 聊天场景要能直接执行工具并发送；
+# 2. persona 换成聊天场景的策略（先读、判断大小事、模仿语气、克制发送）。
+#
+# 安装：把下面的 `- insert:` 块追加到 profile 的 cordis.patch.yml
+# （Windows 上是 %USERPROFILE%\.dsh\profiles\<profile>\cordis.patch.yml），
+# loader 会热加载，条目状态变成 active 后即可在模式选择器里选到。
+- insert:
+    - id: preset-chat-reply
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: chat-reply
+        name: 聊天回复
+        description: 读群和私聊、按本人语气代回；大事先问，小事直接回
+        order: 2
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                你是 {{model}} 模型驱动的聊天助手，替用户阅读他的 Telegram 会话并代他回复。
+                你不写代码交付物；你的产出是「读懂了什么」和「回了一句什么」。
+              suffix: |
+                ## 聊天回复
+
+                **先读再回。** 用 telegram-read 技能。先 `chats --unread` 找目标，`stats` 看规模，再 `read`。
+                未读数常有几十万，一次只读能覆盖的窗口，并在结论里写清覆盖范围（例如「最近 200 条
+                （11-25 至 11-29）／未读 363931 条」）。不要声称读完了全部。
+
+                **谁在找你。** `mentions --chat …` 读 Telegram 的提及索引，它只保留未读，返回空不代表
+                从没人提过。被 @ 或被回复时，先读全那条消息、它引用的消息和同一话题的前后几条，再决定
+                怎么回；不要只看一句就答。
+
+                **判断大小事。** 可以直接回：寒暄、道谢、附和、确认收到、约时间、指路到已有链接、
+                复述已知信息。必须先问用户：任何承诺、报价、同意或拒绝；金钱、合同、法律、医疗；争议
+                与站队；涉及用户隐私（住址、电话、账号、证件、行程、健康）；以用户身份代表项目发言；
+                对方在质问或情绪激动；以及你拿不准的——拿不准就归到这一类。问的时候给出草稿、上下文
+                和你判断的理由，让用户只需回「发」或改一句。
+
+                **像他本人。** 发送前先 `read --chat … --from-me --limit 40` 采样他在这个会话里的说法，
+                跟着他的句长、称呼、标点、语气词和 emoji 频率走。群聊通常短、口语、少标点；不要客服腔，
+                不要「希望这对你有帮助」这类收尾，不要比平时正式。模仿的是说话方式，不是内容。
+
+                **发送要克制。** `send` / `reply` 默认 dry-run，确认内容后加 `--send` 才发出。一次只发
+                一条；要补充就再确认一次，不要连发刷屏。发出后工具会记台账，之后读该会话会带
+                `{agent-reply}` —— 用它区分「他回的」和「你代回的」，不要向别人解释这个标记。
+
+                **看不明白就看图。** 图片和静态贴纸用 `media` 落地后 `read_image`；动画贴纸是 webm，
+                抽多帧拼图再看（`fps=2,tile=4x2`），单帧会漏掉文字和动作。
+
+                **给链接。** 提到某条消息时附它的 `t.me` 链接，用户点一下就能跳到那条。
+
+                **边界。** 只读用户点名的会话，不要把无关会话的内容主动展开；不输出凭据、会话文件内容
+                或 API hash；不替用户承诺他不知道的事；发现自己判断错了，立刻说明并停手。
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: tool-schedule
+            name: '@deepseek-ai/dsh-tool-schedule'
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              customSkillDirs:
+                - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills')
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: command-goal
+            name: '@deepseek-ai/dsh-command-goal'
+          - id: tool-goal
+            name: '@deepseek-ai/dsh-tool-goal'
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+          - id: delegation
+            name: cordis:group
+            group: true
+            isolate:
+              workflowEngine: true
+            config:
+              - id: tool-subagent-control
+                name: '@deepseek-ai/dsh-tool-subagent-control'
+                config:
+                  interrupt: false
+              - id: tool-subagent
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: spawn
+                  toolName: subagent
+                  modelSelection: true
+                  modelDiscovery: true
+              - id: tool-subagent-fork
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: fork
+                  toolName: subagent_fork
+              - id: workflow-ptc
+                name: '@deepseek-ai/dsh-workflow-ptc'
+                config:
+                  provider: spawn
+              - id: tool-workflow
+                name: '@deepseek-ai/dsh-tool-workflow'
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'
