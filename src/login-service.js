@@ -205,19 +205,32 @@ export class LoginService {
    */
   async #passwordLogin(client) {
     this.qr = null
-    const passwordInfo = await client.invoke(new Api.account.GetPassword())
+    let srpRetries = 0
     for (let attempt = 1; attempt <= MAX_PASSWORD_ATTEMPTS; attempt++) {
       this.attempts = attempt
       const password = await this.#await('password', 'password_required')
       if (password === '') throw new Error('已取消')
       this.state = 'verifying'
       try {
+        // `srpId` and `srpB` expire, and a failed check consumes them: every attempt needs a
+        // fresh challenge, taken right before the password is used.
+        const passwordInfo = await client.invoke(new Api.account.GetPassword())
         const result = await client.invoke(new Api.auth.CheckPassword({
           password: await computeCheck(passwordInfo, password),
         }))
         return result.user
       } catch (error) {
         const message = String(error?.message ?? error)
+        if (message.includes('SRP_ID_INVALID')) {
+          // The challenge expired while the page waited; asking again is the whole fix, and this
+          // round costs no wrong-password attempt.
+          srpRetries += 1
+          if (srpRetries > 3) throw new Error('密码校验反复超时，请重新扫码登录')
+          this.error = '密码校验超时，请再输一次'
+          this.state = 'password_required'
+          attempt -= 1
+          continue
+        }
         if (!message.includes('PASSWORD_HASH_INVALID')) throw error
         this.error = `密码不正确（第 ${attempt}/${MAX_PASSWORD_ATTEMPTS} 次），可以再试`
         this.state = 'password_required'
