@@ -33,36 +33,95 @@ const API_ID_PATTERN = /^\d{5,10}$/
 /** An application hash is 32 hexadecimal characters. */
 const API_HASH_PATTERN = /^[0-9a-fA-F]{32}$/
 
+/** Where a resolved pair came from; `none` means every source was empty. */
+export type CredentialSource = 'config' | 'credentials' | 'dotenv' | 'env' | 'dsh-credentials' | 'none'
+
+/** The application credential pair, resolved but possibly incomplete. */
+export interface ResolvedApiCredentials {
+  /** Decimal application id, absent while unconfigured. */
+  apiId?: number
+  /** 32-character hexadecimal application hash, absent while unconfigured. */
+  apiHash?: string
+  /** Which source answered. */
+  source: CredentialSource
+}
+
+/** Row configuration fields this module reads. */
+export interface CredentialConfig {
+  /** `api_id` pinned in the row; wins over every store. */
+  apiId?: string | number
+  /** `api_hash` pinned in the row. */
+  apiHash?: string
+  /** Directory holding the legacy `state/telegram.env`. */
+  projectDir?: string
+}
+
+/** The harness credential service calls made by this package. */
+export interface CredentialService {
+  /** @param ref - credential reference name. @returns the stored value, if any. */
+  resolve(ref: string): Promise<{ value?: string } | undefined>
+  /** @param ref - credential reference name. @returns whether the ref is set and writable. */
+  describe(ref: string): Promise<{ writable?: boolean }>
+  /** @param ref - credential reference name. @param value - plaintext value. */
+  set(ref: string, value: string): Promise<void>
+  /** @param ref - credential reference name. */
+  unset(ref: string): Promise<void>
+}
+
+/**
+ * The part of a Cordis context this package uses: named service lookup.
+ *
+ * Deliberately structural rather than the full `Context`, so tests can stand in a two-line object
+ * and so no module here depends on the Cordis type graph.
+ */
+export interface ServiceContext {
+  /** @param name - service name. @returns the mounted service, or undefined. */
+  get(name: string): unknown
+}
+
+/**
+ * Read the mounted credential service.
+ *
+ * @param ctx - plugin context, which may be absent when a helper runs outside the harness.
+ * @returns the service, or undefined when the profile mounts none.
+ */
+export function credentialService(ctx: ServiceContext | undefined): CredentialService | undefined {
+  if (typeof ctx?.get !== 'function') return undefined
+  return ctx.get('credentials') as CredentialService | undefined
+}
+
 /**
  * Whether a value could be an application id.
  *
- * @param {unknown} value - candidate.
- * @returns {boolean} true when it is all digits and the right length.
+ * @param value - candidate.
+ * @returns true when it is all digits and the right length.
  */
-export function isApiId(value) {
-  return typeof value === 'string' ? API_ID_PATTERN.test(value.trim()) : Number.isInteger(value) && API_ID_PATTERN.test(String(value))
+export function isApiId(value: unknown): boolean {
+  return typeof value === 'string'
+    ? API_ID_PATTERN.test(value.trim())
+    : Number.isInteger(value) && API_ID_PATTERN.test(String(value))
 }
 
 /**
  * Whether a value could be an application hash.
  *
- * @param {unknown} value - candidate.
- * @returns {boolean} true when it is 32 hex characters.
+ * @param value - candidate.
+ * @returns true when it is 32 hex characters.
  */
-export function isApiHash(value) {
+export function isApiHash(value: unknown): boolean {
   return typeof value === 'string' && API_HASH_PATTERN.test(value.trim())
 }
 
 /**
  * Read the legacy dotenv file, if this installation still has one.
  *
- * @param {string} projectDir - the adapter's project directory.
- * @returns {{ apiId?: string, apiHash?: string }} whatever the file holds.
+ * @param projectDir - the adapter's project directory.
+ * @returns whatever the file holds.
  */
-function readLegacyDotenv(projectDir) {
+function readLegacyDotenv(projectDir: string): { apiId?: string; apiHash?: string } {
   try {
     const text = readFileSync(join(projectDir, 'state', 'telegram.env'), 'utf8')
-    const values = {}
+    const values: Record<string, string> = {}
     for (const line of text.split('\n')) {
       const match = /^\s*(TG_API_ID|TG_API_HASH)\s*=\s*(.+?)\s*$/.exec(line)
       if (match) values[match[1]] = match[2].replace(/^["']|["']$/g, '')
@@ -80,12 +139,12 @@ function readLegacyDotenv(projectDir) {
  * A mounted service is authoritative: it layers the environment itself, so asking it twice would
  * only make the precedence harder to reason about.
  *
- * @param {object} ctx - plugin context, which may provide `credentials`.
- * @param {string} ref - credential reference.
- * @returns {Promise<string|undefined>} the value, or undefined while unconfigured.
+ * @param ctx - plugin context, which may provide `credentials`.
+ * @param ref - credential reference.
+ * @returns the value, or undefined while unconfigured.
  */
-async function resolveRef(ctx, ref) {
-  const credentials = typeof ctx?.get === 'function' ? ctx.get('credentials') : undefined
+async function resolveRef(ctx: ServiceContext | undefined, ref: string): Promise<string | undefined> {
+  const credentials = credentialService(ctx)
   if (credentials !== undefined) {
     const resolved = await credentials.resolve(ref)
     return resolved?.value
@@ -97,11 +156,11 @@ async function resolveRef(ctx, ref) {
 /**
  * Whether a context can reach the harness credential service.
  *
- * @param {object} ctx - plugin context.
- * @returns {boolean} true when `ctx.get('credentials')` answers with a service.
+ * @param ctx - plugin context.
+ * @returns true when `ctx.get('credentials')` answers with a service.
  */
-export function isCredentialService(ctx) {
-  return typeof ctx?.get === 'function' && ctx.get('credentials') !== undefined
+export function isCredentialService(ctx: ServiceContext | undefined): boolean {
+  return credentialService(ctx) !== undefined
 }
 
 /**
@@ -110,22 +169,25 @@ export function isCredentialService(ctx) {
  * Called before every connect, so a value saved on the Plugins page reaches the next attempt
  * without restarting the plugin.
  *
- * @param {object} ctx - plugin context.
- * @param {object} config - row configuration (`apiId`, `apiHash`, `projectDir`).
- * @returns {Promise<{apiId?: number, apiHash?: string, source: string}>} the credentials.
+ * @param ctx - plugin context.
+ * @param config - row configuration (`apiId`, `apiHash`, `projectDir`).
+ * @returns the credentials.
  */
-export async function resolveApiCredentials(ctx, config = {}) {
+export async function resolveApiCredentials(
+  ctx: ServiceContext | undefined,
+  config: CredentialConfig = {},
+): Promise<ResolvedApiCredentials> {
   if (config.apiId !== undefined && isApiId(config.apiId) && isApiHash(config.apiHash)) {
     return { apiId: Number(config.apiId), apiHash: String(config.apiHash), source: 'config' }
   }
   const storedId = await resolveRef(ctx, API_ID_REF)
   const storedHash = await resolveRef(ctx, API_HASH_REF)
   if (isApiId(storedId) && isApiHash(storedHash)) {
-    return { apiId: Number(storedId), apiHash: storedHash, source: 'credentials' }
+    return { apiId: Number(storedId), apiHash: storedHash as string, source: 'credentials' }
   }
   const legacy = readLegacyDotenv(config.projectDir ?? process.cwd())
   if (isApiId(legacy.apiId) && isApiHash(legacy.apiHash)) {
-    return { apiId: Number(legacy.apiId), apiHash: legacy.apiHash, source: 'dotenv' }
+    return { apiId: Number(legacy.apiId), apiHash: legacy.apiHash as string, source: 'dotenv' }
   }
   return { apiId: undefined, apiHash: undefined, source: 'none' }
 }
@@ -134,12 +196,15 @@ export async function resolveApiCredentials(ctx, config = {}) {
  * Report whether the application credentials are configured, without reading the values, plus
  * whether the current source can be rewritten from the Plugins page.
  *
- * @param {object} ctx - plugin context.
- * @param {object} config - row configuration.
- * @returns {Promise<{configured: boolean, source: string, writable: boolean}>} the state.
+ * @param ctx - plugin context.
+ * @param config - row configuration.
+ * @returns the state.
  */
-export async function describeApiCredentials(ctx, config = {}) {
-  const credentials = typeof ctx?.get === 'function' ? ctx.get('credentials') : undefined
+export async function describeApiCredentials(
+  ctx: ServiceContext | undefined,
+  config: CredentialConfig = {},
+): Promise<{ configured: boolean; source: CredentialSource; writable: boolean }> {
+  const credentials = credentialService(ctx)
   let writable = false
   if (credentials !== undefined) {
     try {
@@ -150,7 +215,11 @@ export async function describeApiCredentials(ctx, config = {}) {
     }
   }
   const resolved = await resolveApiCredentials(ctx, config)
-  return { configured: resolved.apiId !== undefined && resolved.apiHash !== undefined, source: resolved.source, writable }
+  return {
+    configured: resolved.apiId !== undefined && resolved.apiHash !== undefined,
+    source: resolved.source,
+    writable,
+  }
 }
 
 /**
@@ -158,13 +227,16 @@ export async function describeApiCredentials(ctx, config = {}) {
  *
  * Validation happens before any write, so a typo cannot leave the pair half-saved.
  *
- * @param {object} ctx - plugin context providing `credentials`.
- * @param {{ apiId: string|number, apiHash: string }} values - the pair to store.
- * @returns {Promise<void>} resolves once both are written.
- * @throws {Error} when the service is absent, or either value has the wrong format.
+ * @param ctx - plugin context providing `credentials`.
+ * @param values - the pair to store.
+ * @returns resolves once both are written.
+ * @throws when the service is absent, or either value has the wrong format.
  */
-export async function storeApiCredentials(ctx, values) {
-  const credentials = typeof ctx?.get === 'function' ? ctx.get('credentials') : undefined
+export async function storeApiCredentials(
+  ctx: ServiceContext | undefined,
+  values: { apiId?: string | number; apiHash?: string },
+): Promise<void> {
+  const credentials = credentialService(ctx)
   if (credentials === undefined) {
     throw new Error('当前 profile 没有挂载 DSH 凭据服务，无法保存 api_id / api_hash')
   }
@@ -179,11 +251,11 @@ export async function storeApiCredentials(ctx, values) {
 /**
  * Remove both application credentials from the harness credential store.
  *
- * @param {object} ctx - plugin context providing `credentials`.
- * @returns {Promise<void>} resolves once both are removed.
+ * @param ctx - plugin context providing `credentials`.
+ * @returns resolves once both are removed.
  */
-export async function clearApiCredentials(ctx) {
-  const credentials = typeof ctx?.get === 'function' ? ctx.get('credentials') : undefined
+export async function clearApiCredentials(ctx: ServiceContext | undefined): Promise<void> {
+  const credentials = credentialService(ctx)
   if (credentials === undefined) return
   await credentials.unset(API_ID_REF)
   await credentials.unset(API_HASH_REF)
@@ -195,11 +267,11 @@ export async function clearApiCredentials(ctx) {
  * The document is YAML owned by another package, and this module only needs two scalar entries
  * from one mapping. Malformed input yields no values rather than a partial guess.
  *
- * @param {string} text - the credentials document.
- * @returns {Record<string, string>} reference to value.
+ * @param text - the credentials document.
+ * @returns reference to value.
  */
-export function parseCredentialRefs(text) {
-  const refs = {}
+export function parseCredentialRefs(text: string): Record<string, string> {
+  const refs: Record<string, string> = {}
   let inside = false
   for (const line of String(text).split('\n')) {
     if (/^refs:\s*$/.test(line)) {
@@ -216,20 +288,30 @@ export function parseCredentialRefs(text) {
   return refs
 }
 
+/** Locations a command-line script resolves credentials from. */
+export interface ScriptCredentialOptions {
+  /** DSH home holding `.credentials.yaml`; defaults to `$DSH_HOME` or `~/.dsh`. */
+  dshHome?: string
+  /** Environment to read; defaults to `process.env`. */
+  env?: Record<string, string | undefined>
+  /** Directory holding the legacy `state/telegram.env`. */
+  projectDir?: string
+}
+
 /**
  * Resolve credentials for a command-line script, which runs outside the harness and has no
  * context: the DSH credential store first, then the environment, then the legacy dotenv.
  *
- * @param {{ dshHome?: string, env?: Record<string, string|undefined>, projectDir?: string }} options - locations.
- * @returns {{ apiId?: number, apiHash?: string, source: string }} the credentials.
+ * @param options - locations.
+ * @returns the credentials.
  */
-export function resolveApiCredentialsForScript(options = {}) {
+export function resolveApiCredentialsForScript(options: ScriptCredentialOptions = {}): ResolvedApiCredentials {
   const env = options.env ?? process.env
   if (isApiId(env.DSH_TG_API_ID) && isApiHash(env.DSH_TG_API_HASH)) {
     return { apiId: Number(env.DSH_TG_API_ID), apiHash: env.DSH_TG_API_HASH, source: 'env' }
   }
   const home = options.dshHome ?? env.DSH_HOME ?? join(process.env.USERPROFILE ?? process.env.HOME ?? '.', '.dsh')
-  let refs = {}
+  let refs: Record<string, string> = {}
   try {
     refs = parseCredentialRefs(readFileSync(join(home, '.credentials.yaml'), 'utf8'))
   } catch {
@@ -243,7 +325,7 @@ export function resolveApiCredentialsForScript(options = {}) {
   }
   const legacy = readLegacyDotenv(options.projectDir ?? process.cwd())
   if (isApiId(legacy.apiId) && isApiHash(legacy.apiHash)) {
-    return { apiId: Number(legacy.apiId), apiHash: legacy.apiHash, source: 'dotenv' }
+    return { apiId: Number(legacy.apiId), apiHash: legacy.apiHash as string, source: 'dotenv' }
   }
   return { apiId: undefined, apiHash: undefined, source: 'none' }
 }

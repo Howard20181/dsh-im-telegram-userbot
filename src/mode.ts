@@ -15,6 +15,16 @@
  */
 
 import { defineMode, ElementRegistry } from '@deepseek-ai/cordis-plugin-im-core'
+import type {
+  Element,
+  LimitViolation,
+  ModeTypes,
+  Prepared,
+  RenderContext,
+  ResourceKind,
+  ResourceMeta,
+  ResourceRef,
+} from '@deepseek-ai/cordis-plugin-im-core'
 
 /** One Telegram message carries 4096 characters; keep a margin for the HTML escaping. */
 const MAX_TEXT_CHARS = 3800
@@ -23,18 +33,67 @@ const HARD_TEXT_LIMIT = 4096
 /** Platform messages one logical message may use. */
 const MAX_PARTS = 16
 
-const escapeHtml = text => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-const escapeAttr = text => escapeHtml(text).replace(/"/g, '&quot;')
+/** A rendered text pair: `html` is sent with `parse_mode: 'html'`, `text` is the plain fallback. */
+interface TextPair {
+  html: string
+  text: string
+}
 
-/** @param {string} html @param {string} text */
-const pair = (html, text) => ({ html, text })
+/** A rendered media node: the resource placeholder the pipeline resolves before `serialize`. */
+interface MediaNode {
+  type: 'media'
+  kind: ResourceKind
+  ref: ResourceRef
+}
+
+/** What one element handler renders: text, or a media draft of its own. */
+type TextNode = TextPair | MediaNode
+
+/** One platform message before its resources are resolved. */
+interface TextDraft {
+  html: string
+  text: string
+  media?: MediaNode
+}
+
+/** The transport's request body for one platform message. */
+export interface TextPayload {
+  html: string
+  text: string
+  /** Upload token of `media`; absent on a text-only message. */
+  mediaToken?: string
+  mediaKind?: 'photo' | 'audio' | 'video' | 'file'
+}
+
+/** Node, draft and payload of the `text` mode. */
+interface TextModeTypes extends ModeTypes {
+  node: TextNode
+  draft: TextDraft
+  payload: TextPayload
+}
+
+/** Whether a rendered node carries text; a media node carries a resource instead. */
+function isTextPair(node: TextNode): node is TextPair {
+  return 'html' in node
+}
+
+/** Whether a rendered node is media rather than text. */
+function isMediaNode(node: TextNode): node is MediaNode {
+  return 'type' in node
+}
+
+const escapeHtml = (text: string) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const escapeAttr = (text: string) => escapeHtml(text).replace(/"/g, '&quot;')
+
+/** @param html @param text */
+const pair = (html: string, text: string): TextPair => ({ html, text })
 
 /** Concatenate rendered children into one pair; media nodes are not text and are skipped. */
-function merge(nodes) {
+function merge(nodes: readonly TextNode[]): TextPair {
   let html = ''
   let text = ''
   for (const node of nodes) {
-    if (node === null || node === undefined || typeof node.html !== 'string') continue
+    if (!isTextPair(node)) continue
     html += node.html
     text += node.text
   }
@@ -45,41 +104,52 @@ function merge(nodes) {
  * One block element: its text pair, with any media rendered inside it lifted to the node
  * stream (a media draft of its own) instead of being stringified into the text.
  *
- * @param {import('@deepseek-ai/cordis-plugin-im-core').Element} el - the block element.
- * @param {object} ctx - render context.
- * @param {(inner: { html: string, text: string }) => { html: string, text: string }} render - block wrapper.
- * @returns {Array<object>} one or more nodes.
+ * @param el - the block element.
+ * @param ctx - render context.
+ * @param render - block wrapper.
+ * @returns one or more nodes.
  */
-function block(el, ctx, render) {
+function block(el: Element, ctx: RenderContext<TextModeTypes>, render: (inner: TextPair) => TextPair): TextNode[] {
   const nodes = ctx.render(el.children)
-  const media = nodes.filter(node => node?.type === 'media')
+  const media = nodes.filter(isMediaNode)
   const inner = merge(nodes)
   const wrapped = render(inner)
-  const out = []
+  const out: TextNode[] = []
   if (wrapped.html !== '' || wrapped.text !== '') out.push(wrapped)
   out.push(...media)
   return out
 }
 
 /** `@name` mention; Telegram has no structured mention from a userbot message body. */
-function atText(el) {
+function atText(el: Element<'at'>): TextPair {
   const name = el.attrs.name ?? el.attrs.id ?? ''
   const label = `@${name}`
   return pair(escapeHtml(label), label)
 }
 
 /** One inline handler: the HTML keeps the tag, the plain text drops it. */
-function inline(tag) {
-  return (el, ctx) => {
+function inline(tag: 'b' | 'i' | 'u' | 's') {
+  return (el: Element, ctx: RenderContext<TextModeTypes>): TextPair => {
     const inner = merge(ctx.render(el.children))
     return pair(`<${tag}>${inner.html}</${tag}>`, inner.text)
   }
 }
 
+/** The attributes a media handler reads; every media tag carries `src` and a subset of the rest. */
+interface MediaAttrs {
+  src: string
+  alt?: string
+  name?: string
+  mime?: string
+  width?: number
+  height?: number
+  duration?: number
+}
+
 /** One media handler per kind; `ctx.resource` is pure, the upload happens in `prepare`. */
-function media(kind) {
-  return (el, ctx) => {
-    const meta = {}
+function media(kind: ResourceKind) {
+  return (el: { attrs: MediaAttrs }, ctx: RenderContext<TextModeTypes>): MediaNode => {
+    const meta: ResourceMeta = {}
     if (typeof el.attrs.alt === 'string') meta.name = el.attrs.alt
     if (typeof el.attrs.name === 'string') meta.name = el.attrs.name
     if (typeof el.attrs.mime === 'string') meta.mime = el.attrs.mime
@@ -92,7 +162,7 @@ function media(kind) {
 
 /** Build the `text` mode. */
 export function createTextMode() {
-  const elements = new ElementRegistry()
+  const elements = new ElementRegistry<TextModeTypes>()
     .register('text', el => pair(escapeHtml(el.attrs.content ?? ''), el.attrs.content ?? ''))
     .register('p', (el, ctx) => block(el, ctx, inner => pair(`${inner.html}\n\n`, `${inner.text}\n\n`)))
     .register('br', () => pair('<br>', '\n'))
@@ -117,10 +187,10 @@ export function createTextMode() {
     .register('file', media('file'))
     .register('audio', media('audio'))
     .register('video', media('video'))
-  for (const tag of ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']) {
+  for (const tag of ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const) {
     elements.register(tag, (el, ctx) => block(el, ctx, inner => pair(`<b>${inner.html}</b>\n\n`, `${inner.text}\n\n`)))
   }
-  return defineMode()({
+  return defineMode<TextModeTypes>()({
     id: 'text',
     elements,
     limits: {
@@ -136,18 +206,18 @@ export function createTextMode() {
 /**
  * Group nodes into platform messages, then split any draft over the message limit.
  *
- * @param {Array<object|string>} nodes - rendered nodes (`{html,text}` pairs and media).
- * @returns {Array<object>} drafts, at least one.
+ * @param nodes - rendered nodes (`{html,text}` pairs and media).
+ * @returns drafts, at least one.
  */
-function assemble(nodes) {
-  const drafts = []
-  let current = { html: '', text: '' }
+function assemble(nodes: TextNode[]): TextDraft[] {
+  const drafts: TextDraft[] = []
+  let current: TextDraft = { html: '', text: '' }
   const flush = () => {
     if (current.html.trim() !== '' || current.text.trim() !== '') drafts.push(current)
     current = { html: '', text: '' }
   }
   for (const node of nodes) {
-    if (node?.type === 'media') {
+    if (isMediaNode(node)) {
       flush()
       drafts.push({ media: node, html: '', text: '' })
       continue
@@ -162,7 +232,7 @@ function assemble(nodes) {
     if (current.text.length >= MAX_TEXT_CHARS) flush()
   }
   flush()
-  const out = []
+  const out: TextDraft[] = []
   for (const draft of drafts) {
     if (draft.media !== undefined || draft.text.length <= MAX_TEXT_CHARS) {
       out.push(draft)
@@ -175,8 +245,8 @@ function assemble(nodes) {
 }
 
 /** Split one pair at paragraph, then line, then hard boundaries. */
-function splitPair(draft) {
-  const parts = []
+function splitPair(draft: TextDraft): TextPair[] {
+  const parts: TextPair[] = []
   let html = draft.html
   let text = draft.text
   while (text.length > MAX_TEXT_CHARS) {
@@ -197,8 +267,8 @@ function splitPair(draft) {
 }
 
 /** Split plain text without any markup; the only safe cut for one oversized block. */
-function splitPlain(text) {
-  const parts = []
+function splitPlain(text: string): TextPair[] {
+  const parts: string[] = []
   let rest = text
   while (rest.length > MAX_TEXT_CHARS) {
     let cut = rest.lastIndexOf('\n', MAX_TEXT_CHARS)
@@ -213,14 +283,15 @@ function splitPlain(text) {
 /**
  * Turn one draft into the transport's request body.
  *
- * @param {{ prepared: { draft: object, resolved: Map } }} prepared - draft plus resolved resources.
- * @returns {object} `{html, text}` or `{html, text, mediaToken, mediaKind}`.
+ * @param prepared - draft plus resolved resources.
+ * @returns `{html, text}` or `{html, text, mediaToken, mediaKind}`.
  */
-function serialize(prepared) {
+function serialize(prepared: Prepared<TextDraft>): TextPayload {
   const draft = prepared.draft
   const body = { html: draft.html ?? '', text: draft.text ?? '' }
   if (draft.media === undefined) return body
-  const resolved = prepared.resolved.get(draft.media.ref)
+  // `prepare` resolves every ref of a draft before `serialize` reads it.
+  const resolved = prepared.resolved.get(draft.media.ref)!
   return {
     ...body,
     mediaToken: resolved.key,
@@ -231,11 +302,11 @@ function serialize(prepared) {
 /**
  * Refuse a draft the platform would reject outright, before any request is made.
  *
- * @param {object} draft - one platform message.
- * @returns {Array<{ kind: string, key?: string, limit?: number, actual?: number, message: string }>}
+ * @param draft - one platform message.
+ * @returns the violations of that draft.
  */
-function check(draft) {
-  const violations = []
+function check(draft: TextDraft): LimitViolation[] {
+  const violations: LimitViolation[] = []
   if ((draft.text ?? '').length > HARD_TEXT_LIMIT) {
     violations.push({
       kind: 'size',

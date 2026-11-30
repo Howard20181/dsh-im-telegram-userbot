@@ -12,9 +12,11 @@
  * @module dsh-im-telegram-userbot/session-check
  */
 
-import { TelegramClient } from 'telegram'
+import { Logger, TelegramClient } from 'telegram'
+import { LogLevel } from 'telegram/extensions/Logger.js'
 import { StringSession } from 'telegram/sessions/index.js'
 
+import type { LeveledLogger } from './log.ts'
 import { MIN_SESSION_LENGTH, isAccountLabel } from './sessions.ts'
 
 /** How long one account gets to answer before it counts as unverified rather than dead. */
@@ -30,27 +32,44 @@ const DEAD_SESSION_CODES = [
   'USER_DEACTIVATED_BAN',
 ]
 
+/** The account fields a label is built from; a Telegram user object satisfies them. */
+interface AccountIdentity {
+  /** First name as the account reports it. */
+  firstName?: string
+  /** Last name as the account reports it. */
+  lastName?: string
+  /** Username without the `@`, when the account has one. */
+  username?: string
+  /** Platform user id, used only when the account has no name. */
+  id?: unknown
+}
+
+/** One probe's answer: the account behind the session, or how the session failed. */
+type ProbeVerdict =
+  | { alive: true; user: AccountIdentity }
+  | { alive: false; dead: boolean }
+
 /**
  * Whether a failure proves the session is dead.
  *
  * A timeout, a DNS failure, or a FloodWait proves nothing about the authorization, so treating
  * them as death would delete working accounts on a bad network.
  *
- * @param {unknown} error - provider or transport failure.
- * @returns {boolean} true only for authorization failures.
+ * @param error - provider or transport failure.
+ * @returns true only for authorization failures.
  */
-export function isDeadSession(error) {
-  const text = String(error?.message ?? error ?? '')
+export function isDeadSession(error: unknown): boolean {
+  const text = String((error as { message?: unknown } | undefined)?.message ?? error ?? '')
   return DEAD_SESSION_CODES.some(code => text.includes(code))
 }
 
 /**
  * Turn whatever an account calls itself into a label.
  *
- * @param {{ firstName?: string, lastName?: string, username?: string, id?: number|string }} user - the account.
- * @returns {string} a label usable in the credential document.
+ * @param user - the account.
+ * @returns a label usable in the credential document.
  */
-export function labelFor(user) {
+export function labelFor(user: AccountIdentity): string {
   const full = [user?.firstName, user?.lastName].filter(Boolean).join(' ').trim()
   const candidate = full !== '' ? full : (user?.username ?? (user?.id === undefined ? '' : String(user.id)))
   const cleaned = String(candidate).replace(/[\u0000-\u001f/\\]/g, ' ').trim().slice(0, 48)
@@ -60,11 +79,11 @@ export function labelFor(user) {
 /**
  * Make a label unique among the ones already taken.
  *
- * @param {string} desired - the label the account asked for.
- * @param {Set<string>} taken - labels in use, which is mutated.
- * @returns {string} a label no one else holds.
+ * @param desired - the label the account asked for.
+ * @param taken - labels in use, which is mutated.
+ * @returns a label no one else holds.
  */
-export function uniqueLabel(desired, taken) {
+export function uniqueLabel(desired: string, taken: Set<string>): string {
   if (!taken.has(desired)) {
     taken.add(desired)
     return desired
@@ -81,17 +100,20 @@ export function uniqueLabel(desired, taken) {
 /**
  * Ask Telegram about one stored session.
  *
- * @param {{ apiId: number, apiHash: string, session: string }} account - credentials to use.
- * @param {object} logger - logger with `warn`.
- * @returns {Promise<{ alive: boolean, user?: object, dead?: boolean }>} the verdict.
+ * @param account - credentials to use.
+ * @param logger - logger with `warn`.
+ * @returns the verdict.
  */
-async function probe(account, logger) {
+async function probe(
+  account: { apiId: number; apiHash: string; session: string },
+  logger: LeveledLogger | undefined,
+): Promise<ProbeVerdict> {
   const client = new TelegramClient(new StringSession(account.session), account.apiId, account.apiHash, {
     connectionRetries: 1,
     useWSS: false,
     autoReconnect: false,
     // A probe must not print; a revoked session is an expected answer here.
-    baseLogger: { log() {}, warn() {}, error() {}, debug() {}, info() {}, setLevel() {} },
+    baseLogger: new Logger(LogLevel.NONE),
   })
   let timer = null
   try {
@@ -108,7 +130,7 @@ async function probe(account, logger) {
     return { alive: true, user }
   } catch (error) {
     if (isDeadSession(error)) return { alive: false, dead: true }
-    logger?.warn?.(`[telegram] 账号校验暂时无法完成（保留）：${error?.message ?? error}`)
+    logger?.warn?.(`[telegram] 账号校验暂时无法完成（保留）：${String((error as { message?: unknown } | undefined)?.message ?? error)}`)
     return { alive: false, dead: false }
   } finally {
     if (timer !== null) clearTimeout(timer)
@@ -119,19 +141,36 @@ async function probe(account, logger) {
 /**
  * Verify every stored account and propose the new catalog.
  *
- * @param {object} options - the check.
- * @param {number} options.apiId - application id.
- * @param {string} options.apiHash - application hash.
- * @param {Record<string, string>} options.sessions - current catalog.
- * @param {string} options.active - label currently in use.
- * @param {object} [options.logger] - logger with `warn` / `info`.
- * @returns {Promise<{ sessions: Record<string,string>, active: string, removed: string[], renamed: Array<{from: string, to: string}> }>} the verdict.
+ * @param options - the check.
+ * @param options.apiId - application id.
+ * @param options.apiHash - application hash.
+ * @param options.sessions - current catalog.
+ * @param options.active - label currently in use.
+ * @param [options.logger] - logger with `warn` / `info`.
+ * @returns the verdict.
  */
-export async function verifySessions({ apiId, apiHash, sessions, active, logger }) {
-  const kept = {}
-  const removed = []
-  const renamed = []
-  const taken = new Set()
+export async function verifySessions({
+  apiId,
+  apiHash,
+  sessions,
+  active,
+  logger,
+}: {
+  apiId: number
+  apiHash: string
+  sessions: Record<string, string>
+  active: string
+  logger?: LeveledLogger
+}): Promise<{
+  sessions: Record<string, string>
+  active: string
+  removed: string[]
+  renamed: Array<{ from: string; to: string }>
+}> {
+  const kept: Record<string, string> = {}
+  const removed: string[] = []
+  const renamed: Array<{ from: string; to: string }> = []
+  const taken = new Set<string>()
   let nextActive = active
   for (const [label, session] of Object.entries(sessions)) {
     if (typeof session !== 'string' || session.length < MIN_SESSION_LENGTH) {

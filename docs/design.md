@@ -5,7 +5,7 @@
 ## 1. 形态
 
 ```
-Telegram  ──MTProto──▶  src/transport/gramjs.js  ──▶  Cordis Bot  ──▶  @deepseek-ai/dsh-im
+Telegram  ──MTProto──▶  src/transport/gramjs.ts  ──▶  Cordis Bot  ──▶  @deepseek-ai/dsh-im
                         （gramjs，DSH 宿主进程内）
 ```
 
@@ -13,8 +13,8 @@ Telegram  ──MTProto──▶  src/transport/gramjs.js  ──▶  Cordis Bot
   HTTP 桥、没有单实例锁。
 - 适配器只实现平台 hook（`sendPayload`、`upload`、`deletePart`、`classify`、`getMessage`、`members`、
   mode），mode 选择、降级评分、分片、重试、回执持久化都在 IM 内核里。
-- 传输层是 `src/transport/`：`gramjs.js` 实现 `start/stop/status/events/send/upload/delete/messages/
-  message/members/media`，产出与 `decode.js` 约定一致的平台 JSON。会话文件的监听也在这层：文件一换就重连，
+- 传输层是 `src/transport/`：`gramjs.ts` 实现 `start/stop/status/events/send/upload/delete/messages/
+  message/members/media`，产出与 `decode.ts` 约定一致的平台 JSON。凭据变更的监听见 `index.ts`：一对值一改就重连，
   账号切换对上层透明。
 
 ### 会话与凭据
@@ -37,7 +37,7 @@ Telegram  ──MTProto──▶  src/transport/gramjs.js  ──▶  Cordis Bot
 
 ### 2.1 消息 id 必须全局唯一
 
-平台 id 只在单个会话内唯一。`decode.js` 一律输出 `<chatId>:<messageId>`，因为 `dsh-im` 用
+平台 id 只在单个会话内唯一。`decode.ts` 一律输出 `<chatId>:<messageId>`，因为 `dsh-im` 用
 `bot.id | message.id` 作存储键，两个群里的 `1` 会撞车。
 
 ### 2.2 本账号的发言不入库
@@ -64,7 +64,7 @@ gramjs NewMessage ──event.message──▶ describe() ──▶ 事件环 �
 
 ### 3.2 出站
 
-`sendPayload` 把 draft 交给 `mode.js` 序列化成 HTML + 纯文本：
+`sendPayload` 把 draft 交给 `mode.ts` 序列化成 HTML + 纯文本：
 
 - HTML 被 Telegram 拒绝时降级为纯文本（内核对 `invalid` 会重试一次纯文本）；
 - 超过长度上限的 draft 由内核分片，适配器逐片发送并回传各自的平台 id；

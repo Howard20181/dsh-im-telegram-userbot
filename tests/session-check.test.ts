@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { isDeadSession, labelFor, uniqueLabel } from '../src/session-check.ts'
+import { isDeadSession, labelFor, uniqueLabel } from '../lib/session-check.js'
 
 test('a label prefers the account name, then its username, then its id', () => {
   assert.equal(labelFor({ firstName: 'Howard', lastName: 'Wu', username: 'HowardWoo' }), 'Howard Wu')
@@ -16,7 +16,7 @@ test('a label never carries separators or control characters', () => {
 })
 
 test('duplicate labels are numbered instead of colliding', () => {
-  const taken = new Set()
+  const taken = new Set<string>()
   assert.equal(uniqueLabel('Howard Wu', taken), 'Howard Wu')
   assert.equal(uniqueLabel('Howard Wu', taken), 'Howard Wu (2)')
   assert.equal(uniqueLabel('Howard Wu', taken), 'Howard Wu (3)')

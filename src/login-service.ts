@@ -16,7 +16,8 @@ import { TelegramClient, Api } from 'telegram'
 import { computeCheck } from 'telegram/Password.js'
 import { StringSession } from 'telegram/sessions/index.js'
 
-import { isCredentialService } from './credentials.ts'
+import { isCredentialService, type ServiceContext } from './credentials.ts'
+import type { LeveledLogger } from './log.ts'
 import { SessionStore } from './sessions.ts'
 
 /** How long one QR round waits before asking for the next token. */
@@ -24,13 +25,125 @@ const QR_POLL_MS = 5000
 /** Wrong two-step passwords allowed before the attempt is abandoned. */
 const MAX_PASSWORD_ATTEMPTS = 5
 
+/** Phase of one attempt, as the page renders it. */
+type LoginState =
+  | 'idle'
+  | 'starting'
+  | 'code_sent'
+  | 'qr'
+  | 'verifying'
+  | 'password_required'
+  | 'authorized'
+  | 'failed'
+
+/** Which login callback a waiter answers. */
+type WaiterKind = 'code' | 'password'
+
+/** Row configuration fields one attempt reads. */
+interface LoginConfig {
+  /** Telegram `api_id`. */
+  apiId: number
+  /** Telegram `api_hash`. */
+  apiHash: string
+  /** Directory holding `state/`; the file fallback writes `state/accounts/<name>.txt` under it. */
+  projectDir: string
+}
+
+/** The fields of the signed-in account the page renders. */
+interface LoginAccount {
+  /** Numeric account id. */
+  id: Api.User['id']
+  /** Telegram username, absent when the account has none. */
+  username?: string
+  /** First name, absent when the account has none. */
+  firstName?: string
+  /** Last name, absent when the account has none. */
+  lastName?: string
+}
+
+/** One QR login token, as the page renders it. */
+interface LoginQrToken {
+  /** `tg://login?token=…` URL the page draws as a QR code. */
+  url: string
+  /** Unix milliseconds the token expires at. */
+  expires: number
+}
+
+/** What the page renders. */
+interface LoginStatus {
+  /** Phase of the attempt. */
+  state: LoginState
+  /** Country code plus last two digits, or `''` before a number is known. */
+  phoneMasked: string
+  /** Reason the last attempt failed. */
+  error: string
+  /** Two-step password hint Telegram sent. */
+  hint: string
+  /** The authorized account, once Telegram confirms it. */
+  me: { id: number; username: string; name: string } | null
+  /** Where the session was saved. */
+  savedTo: string
+  /** The live QR token, or null outside a QR round. */
+  qr: LoginQrToken | null
+  /** Which two-step password try the page is on. */
+  attempts: number
+  /** Wrong passwords allowed before the attempt is abandoned. */
+  maxAttempts: number
+}
+
 /** One login attempt, from the phone number to the saved session file. */
 export class LoginService {
+  /** Resolved adapter configuration. */
+  readonly config: LoginConfig
+
+  /** Logger with `info` / `warn`. */
+  readonly logger: LeveledLogger
+
+  /** Plugin context, or null when the attempt runs outside the harness. */
+  readonly ctx: ServiceContext | null
+
+  /** Phase of the current attempt. */
+  state: LoginState
+
+  /** Number being signed in, in international form. */
+  phone: string
+
+  /** Reason the last attempt failed, for the page. */
+  error: string
+
+  /** Two-step password hint Telegram sent. */
+  hint: string
+
+  /** Account the attempt authorized. */
+  me: LoginAccount | null
+
+  /** Where the session was saved. */
+  savedTo: string
+
+  /** Client owned by this attempt. */
+  client: TelegramClient | null
+
+  /** The attempt's background work, or null once it settles. */
+  pending: Promise<void> | null
+
+  /** The page's answer for each login step, while one is waited for. */
+  waiters: Record<WaiterKind, ((value: string) => void) | null>
+
+  /** The current QR login token: `{ url, expires }`, or null. */
+  qr: LoginQrToken | null
+
+  /** Which two-step password try the page is on. */
+  attempts: number
+
+  /** Set while the page cancels: a torn-down client must not report a failure. */
+  cancelling: boolean
+
   /**
-   * @param {object} config - resolved adapter configuration (`apiId`, `apiHash`, `projectDir`).
-   * @param {object} logger - logger with `info` / `warn`.
+   * @param config - resolved adapter configuration (`apiId`, `apiHash`, `projectDir`).
+   * @param logger - logger with `info` / `warn`.
+   * @param ctx - plugin context, which may provide the credential service.
    */
-  constructor(config, logger, ctx = null) {
+  constructor(config: LoginConfig, logger: LeveledLogger, ctx: ServiceContext | null = null) {
     this.config = config
     this.logger = logger
     this.ctx = ctx
@@ -43,16 +156,13 @@ export class LoginService {
     this.client = null
     this.pending = null
     this.waiters = { code: null, password: null }
-    /** The current QR login token: `{ url, expires }`, or null. */
     this.qr = null
-    /** Which two-step password try the page is on. */
     this.attempts = 0
-    /** Set while the page cancels: a torn-down client must not report a failure. */
     this.cancelling = false
   }
 
   /** What the page renders. */
-  status() {
+  status(): LoginStatus {
     return {
       state: this.state,
       phoneMasked: mask(this.phone),
@@ -67,7 +177,7 @@ export class LoginService {
   }
 
   /** Forget the attempt and its client. */
-  async reset() {
+  async reset(): Promise<void> {
     this.cancelling = true
     const client = this.client
     this.client = null
@@ -91,12 +201,13 @@ export class LoginService {
    * Start a QR login: Telegram rotates a token and the page renders it; scanning with any
    * signed-in device authorizes this client. The phone flow stays available as a fallback.
    *
-   * @returns {Promise<object>} the status once the first token is available.
+   * @returns the status once the first token is available.
    */
-  async startQr() {
+  async startQr(): Promise<LoginStatus> {
     await this.reset()
     this.state = 'qr'
-    const client = new TelegramClient(new StringSession(''), this.config.apiId, this.config.apiHash, {
+    const session = new StringSession('')
+    const client = new TelegramClient(session, this.config.apiId, this.config.apiHash, {
       connectionRetries: 3,
       useWSS: false,
     })
@@ -106,7 +217,7 @@ export class LoginService {
         // Unlike `start`, the QR flow does not connect the client itself.
         await client.connect()
         this.me = await this.#qrLogin(client)
-        const saved = client.session.save()
+        const saved = session.save()
         if (!saved) throw new Error('登录没有产生会话')
         const path = await this.#save(saved)
         this.qr = null
@@ -119,7 +230,7 @@ export class LoginService {
           this.state = 'idle'
         } else {
           this.state = 'failed'
-          this.error = error?.message ?? String(error)
+          this.error = error instanceof Error ? error.message : String(error)
           this.logger.warn(`[telegram] 扫码登录失败：${this.error}`)
         }
       } finally {
@@ -140,16 +251,16 @@ export class LoginService {
    * token, its next `ExportLoginToken` call answers `LoginTokenSuccess` and that helper
    * throws "Unexpected" instead of finishing. This loop handles every answer itself.
    *
-   * @param {TelegramClient} client - a connected client with no session.
-   * @returns {Promise<object>} the authorized user.
+   * @param client - a connected client with no session.
+   * @returns the authorized user.
    */
-  async #qrLogin(client) {
+  async #qrLogin(client: TelegramClient): Promise<LoginAccount> {
     try {
       return await this.#qrLoop(client)
     } catch (error) {
       // Two-step verification shows up on whichever call notices the scanned token; the
       // `ImportLoginToken` path (a token for another data center) raises it too.
-      if (String(error?.message ?? '').includes('SESSION_PASSWORD_NEEDED')) {
+      if ((error instanceof Error ? error.message : '').includes('SESSION_PASSWORD_NEEDED')) {
         return await this.#passwordLogin(client)
       }
       throw error
@@ -159,10 +270,10 @@ export class LoginService {
   /**
    * Poll for login tokens until the phone approves one.
    *
-   * @param {TelegramClient} client - a connected client with no session.
-   * @returns {Promise<object>} the authorized user.
+   * @param client - a connected client with no session.
+   * @returns the authorized user.
    */
-  async #qrLoop(client) {
+  async #qrLoop(client: TelegramClient): Promise<LoginAccount> {
     const credentials = { apiId: this.config.apiId, apiHash: this.config.apiHash }
     for (;;) {
       if (this.cancelling) throw new Error('已取消')
@@ -174,7 +285,9 @@ export class LoginService {
       }))
       if (result.className === 'auth.LoginTokenSuccess') {
         this.qr = null
-        return result.authorization?.user ?? await client.getMe()
+        // `LoginTokenSuccess` answers the signed-in authorization; the sign-up variant, the only
+        // member without `user`, cannot appear because this flow never signs up.
+        return (result.authorization as Api.auth.Authorization | undefined)?.user ?? await client.getMe()
       }
       if (result.className === 'auth.LoginTokenMigrateTo') {
         // The token belongs to another data center: move there and import it.
@@ -182,7 +295,8 @@ export class LoginService {
         const imported = await client.invoke(new Api.auth.ImportLoginToken({ token: result.token }))
         if (imported.className === 'auth.LoginTokenSuccess') {
           this.qr = null
-          return imported.authorization?.user ?? await client.getMe()
+          // The imported answer has the same authorized shape as the one above.
+          return (imported.authorization as Api.auth.Authorization | undefined)?.user ?? await client.getMe()
         }
         if (imported.className === 'auth.LoginTokenMigrateTo') {
           throw new Error('登录 token 迁移循环，请重试')
@@ -190,7 +304,9 @@ export class LoginService {
         throw new Error(`登录失败：${imported.className}`)
       }
       if (result.className !== 'auth.LoginToken') {
-        throw new Error(`未预期的登录响应：${result.className}`)
+        // The answer types exclude this branch, so the narrowing above already saw `LoginToken`;
+        // a newer server can still answer a token variant this API layer predates.
+        throw new Error(`未预期的登录响应：${(result as Api.auth.TypeLoginToken).className}`)
       }
       this.qr = { url: qrLoginUrl(result.token), expires: Number(result.expires) * 1000 }
       this.state = 'qr'
@@ -204,10 +320,10 @@ export class LoginService {
    * A wrong password is an expected answer, not a dead end: the page keeps its field and the
    * attempt counter climbs, because a typo should not cost a whole new QR scan.
    *
-   * @param {TelegramClient} client - the client whose token was just approved.
-   * @returns {Promise<object>} the authorized user.
+   * @param client - the client whose token was just approved.
+   * @returns the authorized user.
    */
-  async #passwordLogin(client) {
+  async #passwordLogin(client: TelegramClient): Promise<LoginAccount> {
     this.qr = null
     let srpRetries = 0
     for (let attempt = 1; attempt <= MAX_PASSWORD_ATTEMPTS; attempt++) {
@@ -222,9 +338,11 @@ export class LoginService {
         const result = await client.invoke(new Api.auth.CheckPassword({
           password: await computeCheck(passwordInfo, password),
         }))
-        return result.user
+        // `CheckPassword` answers the signed-in authorization; the sign-up variant, the only
+        // member without `user`, cannot appear here.
+        return (result as Api.auth.Authorization).user
       } catch (error) {
-        const message = String(error?.message ?? error)
+        const message = error instanceof Error ? error.message : String(error)
         if (message.includes('SRP_ID_INVALID')) {
           // The challenge expired while the page waited; asking again is the whole fix, and this
           // round costs no wrong-password attempt.
@@ -249,10 +367,10 @@ export class LoginService {
    * While the token is live, a scanned-but-unconfirmed phone has not answered yet, so polling
    * faster than the expiry is what notices the approval quickly.
    *
-   * @param {number} expires - unix seconds the current token expires at.
-   * @returns {Promise<void>} resolves when the next round should ask again.
+   * @param expires - unix seconds the current token expires at.
+   * @returns resolves when the next round should ask again.
    */
-  async #waitForScan(expires) {
+  async #waitForScan(expires: number): Promise<void> {
     const deadline = Math.min(Number(expires) * 1000, Date.now() + QR_POLL_MS)
     for (;;) {
       if (this.cancelling) throw new Error('已取消')
@@ -265,10 +383,10 @@ export class LoginService {
   /**
    * Ask Telegram to send a login code to `phone`.
    *
-   * @param {string} phone - international form, e.g. `+8613800000000`.
-   * @returns {Promise<object>} the status after the request.
+   * @param phone - international form, e.g. `+8613800000000`.
+   * @returns the status after the request.
    */
-  async start(phone) {
+  async start(phone: string | undefined): Promise<LoginStatus> {
     const number = String(phone ?? '').trim()
     if (!number.startsWith('+') || number.length < 6) {
       throw new Error('手机号要用国际格式，例如 +8613800000000')
@@ -276,7 +394,8 @@ export class LoginService {
     await this.reset()
     this.phone = number
     this.state = 'starting'
-    const client = new TelegramClient(new StringSession(''), this.config.apiId, this.config.apiHash, {
+    const session = new StringSession('')
+    const client = new TelegramClient(session, this.config.apiId, this.config.apiHash, {
       connectionRetries: 3,
       useWSS: false,
     })
@@ -290,13 +409,13 @@ export class LoginService {
             this.hint = hint ?? ''
             return this.#await('password', 'password_required')
           },
-          onError: error => {
+          onError: async error => {
             this.error = error?.message ?? String(error)
             return true
           },
         })
         this.me = await client.getMe()
-        const saved = client.session.save()
+        const saved = session.save()
         if (!saved) throw new Error('登录没有产生会话')
         const path = await this.#save(saved)
         this.state = 'authorized'
@@ -305,7 +424,7 @@ export class LoginService {
       } catch (error) {
         // A cancelled attempt rejects the pending callback promises with a plain error.
         this.state = this.state === 'authorized' ? 'authorized' : 'failed'
-        this.error = error?.message ?? String(error)
+        this.error = error instanceof Error ? error.message : String(error)
         this.logger.warn(`[telegram] 新账号登录失败：${this.error}`)
       } finally {
         this.pending = null
@@ -320,10 +439,10 @@ export class LoginService {
   /**
    * Deliver the login code the page collected.
    *
-   * @param {string} code - digits from Telegram.
-   * @returns {object} the status after delivery.
+   * @param code - digits from Telegram.
+   * @returns the status after delivery.
    */
-  submitCode(code) {
+  submitCode(code: string | undefined): LoginStatus {
     const digits = String(code ?? '').replace(/\D/g, '')
     if (digits === '') throw new Error('验证码必须是数字')
     if (this.waiters.code === null) throw new Error('当前没有等待验证码的登录')
@@ -336,10 +455,10 @@ export class LoginService {
   /**
    * Deliver the two-step password the page collected.
    *
-   * @param {string} password - the account's 2FA password.
-   * @returns {object} the status after delivery.
+   * @param password - the account's 2FA password.
+   * @returns the status after delivery.
    */
-  submitPassword(password) {
+  submitPassword(password: string | undefined): LoginStatus {
     if (this.waiters.password === null) throw new Error('当前登录不需要两步验证密码')
     this.#wake('password', String(password ?? ''))
     this.state = 'verifying'
@@ -348,9 +467,9 @@ export class LoginService {
   }
 
   /** Resolve one login callback when the page delivers it, and record the phase. */
-  #await(kind, phase) {
+  #await(kind: WaiterKind, phase: LoginState): Promise<string> {
     this.state = phase
-    return new Promise(resolve => {
+    return new Promise<string>(resolve => {
       this.waiters[kind] = value => {
         this.waiters[kind] = null
         resolve(value)
@@ -358,18 +477,23 @@ export class LoginService {
     })
   }
 
-  /** Resolve one waiter, ignoring a kind nobody waits for. */
-  #wake(kind, value) {
+  /**
+   * Resolve one waiter, ignoring a kind nobody waits for.
+   *
+   * @param kind - which callback to resolve.
+   * @param value - the page's answer; `null` is ignored.
+   */
+  #wake(kind: WaiterKind, value: string | null): void {
     const waiter = this.waiters[kind]
     if (waiter !== null && value !== null) waiter(value)
   }
 
   /** Write the session string of the freshly authorized account. */
-  async #save(session) {
+  async #save(session: string): Promise<string> {
     const name = sanitize(this.me?.username ?? '') || `account-${String(this.me?.id ?? Date.now())}`
     // A session is a bearer credential: it goes to the harness store, and only a profile without
     // that service falls back to the old file, which the catalog imports on its next read.
-    if (isCredentialService(this.ctx)) {
+    if (this.ctx !== null && isCredentialService(this.ctx)) {
       const store = new SessionStore(this.ctx, this.config, this.logger)
       await store.add(name, session, { makeActive: true })
       return `凭据存储：${name}`
@@ -382,19 +506,19 @@ export class LoginService {
   }
 
   /** Wait for the attempt to settle (used by the card before it refreshes). */
-  async settled() {
+  async settled(): Promise<LoginStatus> {
     await this.pending?.catch(() => {})
     return this.status()
   }
 }
 
 /** Keep a Telegram username usable as a file name. */
-function sanitize(name) {
+function sanitize(name: string): string {
   return String(name).replace(/[^A-Za-z0-9_.-]/g, '_')
 }
 
 /** Show the country code and last two digits. */
-function mask(phone) {
+function mask(phone: string): string {
   const digits = String(phone).replace(/\D/g, '')
   if (digits.length < 5) return ''
   return `+${digits.slice(0, 3)}***${digits.slice(-2)}`
@@ -406,10 +530,10 @@ function mask(phone) {
  * Telegram expects base64url without padding; the token is binary so it must not be re-encoded
  * as text.
  *
- * @param {Buffer|Uint8Array} token - the token from `ExportLoginToken`.
- * @returns {string} a `tg://login?token=…` URL.
+ * @param token - the token from `ExportLoginToken`.
+ * @returns a `tg://login?token=…` URL.
  */
-function qrLoginUrl(token) {
+function qrLoginUrl(token: Buffer | Uint8Array): string {
   const base64 = Buffer.from(token).toString('base64')
   return `tg://login?token=${base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`
 }

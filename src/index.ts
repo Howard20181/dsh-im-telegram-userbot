@@ -14,22 +14,55 @@
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import type { Context } from '@deepseek-ai/cordis'
 import { Adapter, PlatformError } from '@deepseek-ai/cordis-plugin-im-core'
+import type {
+  ChatRef,
+  InboundMessage,
+  MembersPage,
+  MessageHandle,
+  Mode,
+  PrepareContext,
+  ResolvedResource,
+  ResourceRef,
+  SendContext,
+  SentPart,
+  Target,
+} from '@deepseek-ai/cordis-plugin-im-core'
 
 import { Config } from './config.ts'
+import type { RowConfig } from './config.ts'
 import { resolveApiCredentials } from './credentials.ts'
+import type { ServiceContext } from './credentials.ts'
 import { SessionStore } from './sessions.ts'
 import { inboundMessage, messageIdOf, splitMessageId } from './decode.ts'
 import { createTextMode } from './mode.ts'
+import type { TextPayload } from './mode.ts'
 import { registerAccount } from './account.ts'
+import type { AccountMe } from './account.ts'
 import { TransportError, createTransport } from './transport/index.ts'
+import type { TransportCredentials, TransportEvent, TransportStatus } from './transport/gramjs.ts'
 import { FileLogger } from './log.ts'
+import type { LeveledLogger } from './log.ts'
 
 export { Config } from './config.ts'
 export { createTextMode } from './mode.ts'
 export { present, registerAccount } from './account.ts'
 export { GramjsTransport, TransportError, createTransport } from './transport/index.ts'
 export { chatRef, contentOf, inboundMessage, messageIdOf, splitMessageId } from './decode.ts'
+
+// The credential seam publishes this on the plugin context; a standalone adapter listens for it
+// without depending on the package that declares it, so the contract is restated here.
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Committed change to one credential reference: a `set`, an `unset`, or an external edit.
+     * @param reference - the reference whose stored value changed.
+     * @mode emit
+     */
+    'credentials/reference-updated'(reference: string): void
+  }
+}
 
 /** Package root, which holds `state/` and `logs/`; the row config may override it. */
 const PACKAGE_DIR = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -40,18 +73,41 @@ const UPLOAD_CACHE_MS = 5 * 60_000
 /** Credential references whose change requires a new connection. */
 const WATCHED_REFS = new Set(['TG_API_ID', 'TG_API_HASH', 'TG_SESSIONS', 'TG_ACTIVE_ACCOUNT'])
 
+/** Row configuration after this adapter has filled in its own defaults. */
+type ResolvedConfig = RowConfig & {
+  /** Directory holding `state/` and `logs/`. */
+  projectDir: string
+  /** File holding the StringSession, when the row did not name one. */
+  sessionStringFile: string
+  /** File this adapter appends its log to, when the row did not name one. */
+  logFile: string
+}
+
+/** What the credential resolver hands the transport before every connection. */
+interface ResolvedConnection extends TransportCredentials {
+  /** Session string of the active account, empty when there is none. */
+  session: string
+  /** Label of the active account, empty when there is none. */
+  account: string
+}
+
 /**
  * Resolve the application credentials for this row.
  *
  * The values live in the harness credential store so the Plugins page can write them; the row's
  * own fields stay supported as an explicit operator pin, and the legacy dotenv keeps old
- * installations working. See `./credentials.js` for the full precedence.
+ * installations working. See `./credentials.ts` for the full precedence.
  *
- * @param {object} ctx - plugin context, which provides the credential service.
- * @param {object} config - validated row configuration.
- * @returns {Promise<{apiId?: number, apiHash?: string, source: string}>} the resolved credentials.
+ * @param ctx - plugin context, which provides the credential service.
+ * @param config - validated row configuration.
+ * @param logger - the adapter's file logger.
+ * @returns a resolver the transport calls before every connection attempt.
  */
-function credentialResolver(ctx, config, logger) {
+function credentialResolver(
+  ctx: ServiceContext,
+  config: ResolvedConfig,
+  logger: LeveledLogger,
+): () => Promise<ResolvedConnection> {
   const store = new SessionStore(ctx, config, logger)
   return async () => {
     const api = await resolveApiCredentials(ctx, config)
@@ -69,7 +125,10 @@ function credentialResolver(ctx, config, logger) {
  * `sources[].bot` must match, so treat it as a persisted contract. `selfId` is the numeric id
  * of the authorized account and is set before the first inbound event is decoded.
  */
-export class TelegramBot extends Adapter {
+/** The one mode this adapter publishes; `text`, built by {@link createTextMode}. */
+type BotMode = ReturnType<typeof createTextMode>
+
+export class TelegramBot extends Adapter<ResolvedConfig, Record<string, BotMode>> {
   /** Schemastery schema, so the Loader validates the row before the adapter mounts. */
   static Config = Config
 
@@ -77,20 +136,30 @@ export class TelegramBot extends Adapter {
   selfUsername = ''
 
   /** The MTProto transport: gramjs, running inside this process. */
-  transport
+  transport: ReturnType<typeof createTransport>
 
-  _modes
+  /** The file the operator can tail; also the profile logger's fallback sink. */
+  logger: FileLogger
+
+  /** The `text` mode, keyed by mode id. */
+  _modes: Record<string, BotMode>
+
+  /** Aborted by `disconnect()`; every loop and long poll watches it. */
   _abort = new AbortController()
-  _loop = null
-  _watch = null
+
+  /** The update consumption loop, once it is running. */
+  _loop: Promise<void> | null = null
+
+  /** The authorization poll, while the session is not signed in. */
+  _watch: Promise<void> | null = null
 
   /**
-   * @param {import('@deepseek-ai/cordis-plugin-im-core').Context} ctx - plugin context.
-   * @param {object} config - validated row configuration.
+   * @param ctx - plugin context.
+   * @param config - validated row configuration.
    */
-  constructor(ctx, config) {
+  constructor(ctx: Context, config: RowConfig) {
     const projectDir = config.projectDir ?? PACKAGE_DIR
-    const resolved = {
+    const resolved: ResolvedConfig = {
       ...config,
       projectDir,
       sessionStringFile: config.sessionStringFile ?? join(projectDir, 'state', 'session.txt'),
@@ -99,7 +168,10 @@ export class TelegramBot extends Adapter {
     super(ctx, resolved, { id: `telegram:${resolved.account}`, platform: 'telegram' })
     // One file the operator can tail: a protocol failure has no other trace in a profile.
     this.logger = new FileLogger(resolved.logFile, ctx.logger)
-    this.transport = createTransport({ ...resolved, resolveCredentials: credentialResolver(ctx, resolved, this.logger) }, { ...ctx, logger: this.logger })
+    this.transport = createTransport(
+      { ...resolved, resolveCredentials: credentialResolver(ctx, resolved, this.logger) },
+      { ...ctx, logger: this.logger },
+    )
     // `Adapter.modes` is a table keyed by mode id, not one mode: core resolves an id per publication.
     this._modes = { text: createTextMode() }
     // `satori:telegram/<selfId>/media?chat=…&message=…`: the only source the IM host accepts
@@ -124,18 +196,23 @@ export class TelegramBot extends Adapter {
   }
 
   /** The single `text` mode, built once. */
-  get modes() {
+  get modes(): Record<string, BotMode> {
     return this._modes
   }
 
   /** Only one mode exists, so it is also the preferred one. */
-  get modeOrder() {
+  get modeOrder(): string[] {
     return ['text']
   }
 
-  /** The absolute URL of one message's media, served by this bot's internal route. */
-  mediaUrl({ chatId, messageId }) {
-    return this.getInternalUrl('/media', { chat: chatId, message: messageId })
+  /**
+   * The absolute URL of one message's media, served by this bot's internal route.
+   *
+   * @param ids - chat and message the media belongs to.
+   * @returns the internal media URL.
+   */
+  mediaUrl({ chatId, messageId }: { chatId: string; messageId: number }): string {
+    return this.getInternalUrl('/media', { chat: chatId, message: String(messageId) })
   }
 
   // -- lifecycle ------------------------------------------------------------------------------------------
@@ -144,13 +221,15 @@ export class TelegramBot extends Adapter {
    * Start the transport, then adopt the account identity and consume updates.
    *
    * An unauthorized session is not a failure: the bot stays offline and keeps checking, so the
-   * account can be authorized from DSH (the Plugins page card) or with `scripts/login.py` while
+   * account can be authorized from DSH (the Plugins page card) or with `scripts/login.ts` while
    * the profile runs.
+   *
+   * @returns resolves once the transport settled and the identity was adopted when authorized.
    */
-  async connect() {
+  async connect(): Promise<void> {
     // A transport that can switch accounts in place reports the new identity here, so a
     // replaced session file re-binds the adapter without a reload.
-    this.transport.onSessionChange?.(status => {
+    this.transport.onSessionChange(status => {
       if (this._abort.signal.aborted) return
       this._adopt(status)
     })
@@ -161,16 +240,21 @@ export class TelegramBot extends Adapter {
       // saving either one reconnects instead of waiting for a restart.
       if (!WATCHED_REFS.has(ref)) return
       if (this._abort.signal.aborted) return
-      void this.transport.reconnect?.().catch(error => {
-        this.logger.warn(`[telegram] 凭据更新后重连失败：${error?.message ?? error}`)
+      void this.transport.reconnect().catch(error => {
+        this.logger.warn(`[telegram] 凭据更新后重连失败：${messageOf(error)}`)
       })
     })
     const status = await this.transport.start()
     if (!this._adopt(status)) this._watchAuthorization()
   }
 
-  /** Take over the account identity, go online and start the update loop. */
-  _adopt(status) {
+  /**
+   * Take over the account identity, go online and start the update loop.
+   *
+   * @param status - what the transport reports about the current session.
+   * @returns whether the session is authorized and the identity was adopted.
+   */
+  _adopt(status: { me: AccountMe | null }): boolean {
     const me = status?.me
     if (me === undefined || me === null) {
       this.offline(new Error('telegram: the user session is not authorized yet'))
@@ -188,30 +272,38 @@ export class TelegramBot extends Adapter {
     this.online()
     this.logger.info(`[telegram] connected as ${this.selfId}${this.selfUsername ? ` (@${this.selfUsername})` : ''}`)
     this._loop ??= this._consume().catch(error => {
-      this.logger.error('[telegram] update loop stopped', error)
+      this.logger.error(`[telegram] update loop stopped: ${messageOf(error)}`)
       this.offline(error)
     })
     return true
   }
 
-  /** While unauthorized, poll the transport so a login finished elsewhere goes online by itself. */
-  _watchAuthorization() {
+  /**
+   * While unauthorized, poll the transport so a login finished elsewhere goes online by itself.
+   *
+   * @returns nothing; the poll keeps running until the session is adopted or the bot disconnects.
+   */
+  _watchAuthorization(): void {
     if (this._watch !== null) return
     this._watch = (async () => {
       while (!this._abort.signal.aborted && this.user === undefined) {
-        await new Promise(resolve => setTimeout(resolve, 5000))
+        await new Promise<void>(resolve => setTimeout(resolve, 5000))
         if (this._abort.signal.aborted) return
         try {
           if (this._adopt(await this.transport.status())) return
         } catch (error) {
-          this.logger.debug?.(`[telegram] still unauthorized: ${error?.message ?? error}`)
+          this.logger.debug(`[telegram] still unauthorized: ${messageOf(error)}`)
         }
       }
     })()
   }
 
-  /** Stop pulling updates and release the transport. */
-  async disconnect() {
+  /**
+   * Stop pulling updates and release the transport.
+   *
+   * @returns resolves once both loops settled and the transport stopped.
+   */
+  async disconnect(): Promise<void> {
     this._abort.abort()
     await this._watch?.catch(() => {})
     await this._loop?.catch(() => {})
@@ -220,12 +312,16 @@ export class TelegramBot extends Adapter {
     await this.transport.stop()
   }
 
-  /** Long-poll the transport ring and hand every message to the intake gate. */
-  async _consume() {
+  /**
+   * Long-poll the transport ring and hand every message to the intake gate.
+   *
+   * @returns resolves when the bot disconnects.
+   */
+  async _consume(): Promise<void> {
     let cursor = 0
     const signal = this._abort.signal
     while (!signal.aborted) {
-      const page = await this.transport.events(cursor, this.config.pollTimeoutMs, signal)
+      const page = await this.transport.events(cursor, this.config.pollTimeoutMs)
       if (page.gap) {
         this.logger.warn('[telegram] the event ring overflowed; some messages were never delivered')
       }
@@ -237,13 +333,22 @@ export class TelegramBot extends Adapter {
     }
   }
 
-  /** Decode one transport event into a `Session` and store it. */
-  async _handle(event) {
+  /**
+   * Decode one transport event into a `Session` and store it.
+   *
+   * @param event - one ring event, of any kind.
+   * @returns resolves once the session was stored or the event was refused.
+   */
+  async _handle(event: TransportEvent): Promise<void> {
     // Edits and deletions do not map onto the append-only message store: the platform would
     // need a rewrite event, which the host does not have.
     if (event.type !== 'message') return
     try {
-      const message = inboundMessage(event.message, {
+      const described = event.message
+      if (described === undefined) {
+        throw new Error('telegram: the ring published a message event without a message')
+      }
+      const message = inboundMessage(described, {
         selfId: this.selfId,
         selfUsername: this.selfUsername,
         bot: this,
@@ -254,7 +359,7 @@ export class TelegramBot extends Adapter {
       await this.receive(this.session({ type: 'message', id: message.id, timestamp: message.time, message }))
     } catch (error) {
       // One refused event must not stop the stream; the cursor has already moved past it.
-      this.logger.warn(`[telegram] inbound ${event?.message?.id ?? '?'} was refused by intake: ${error?.message ?? error}`)
+      this.logger.warn(`[telegram] inbound ${event.message?.id ?? '?'} was refused by intake: ${messageOf(error)}`)
     }
   }
 
@@ -263,12 +368,12 @@ export class TelegramBot extends Adapter {
   /**
    * Stage resource bytes in the transport and return the token a later `send` names.
    *
-   * @param {import('@deepseek-ai/cordis-plugin-im-core').ResourceRef} ref - resource reference.
-   * @param {string} scope - chat scope (`resourceScope`).
-   * @param {import('@deepseek-ai/cordis-plugin-im-core').PrepareContext} ctx - fetch and cache.
-   * @returns {Promise<import('@deepseek-ai/cordis-plugin-im-core').ResolvedResource>}
+   * @param ref - resource reference.
+   * @param scope - chat scope (`resourceScope`).
+   * @param ctx - fetch and cache.
+   * @returns the staged resource, addressable by its transport token.
    */
-  async upload(ref, scope, ctx) {
+  async upload(ref: ResourceRef, scope: string, ctx: PrepareContext): Promise<ResolvedResource> {
     const fetched = await ctx.fetch(ref.src, ctx.signal)
     const uploaded = await this.transport.upload(fetched.data, {
       name: fetched.name ?? ref.meta.name,
@@ -284,12 +389,12 @@ export class TelegramBot extends Adapter {
   /**
    * Publish one serialized part through the transport.
    *
-   * @param {object} payload - `{ html, text }` or `{ html, text, mediaToken, mediaKind }`.
-   * @param {import('@deepseek-ai/cordis-plugin-im-core').Target} target - target chat.
-   * @param {import('@deepseek-ai/cordis-plugin-im-core').SendContext} ctx - index, quote, options.
-   * @returns {Promise<import('@deepseek-ai/cordis-plugin-im-core').SentPart>}
+   * @param payload - `{ html, text }` or `{ html, text, mediaToken, mediaKind }`.
+   * @param target - target chat.
+   * @param ctx - index, quote, options.
+   * @returns the published part.
    */
-  async sendPayload(payload, target, ctx) {
+  async sendPayload(payload: TextPayload, target: Target, ctx: SendContext): Promise<SentPart> {
     const chatId = Number(target.chat.id)
     if (!Number.isFinite(chatId)) {
       throw new PlatformError('invalid', `telegram: chat id "${target.chat.id}" is not numeric`)
@@ -318,14 +423,17 @@ export class TelegramBot extends Adapter {
   /**
    * Revoke the platform messages of one part for everyone.
    *
-   * @param {import('@deepseek-ai/cordis-plugin-im-core').SentPart} part - the published part.
-   * @param {import('@deepseek-ai/cordis-plugin-im-core').MessageHandle} handle - the logical message.
+   * @param part - the published part.
+   * @param handle - the logical message.
+   * @returns resolves once the platform accepted the deletion.
    */
-  async deletePart(part, handle) {
+  async deletePart(part: SentPart, handle: MessageHandle): Promise<void> {
     const { chatId, messageId } = splitMessageId(part.id)
     const ids = [Number(messageId)]
-    if (Array.isArray(part.raw?.messageIds)) {
-      for (const id of part.raw.messageIds) if (!ids.includes(Number(id))) ids.push(Number(id))
+    // `SentPart.raw` is adapter-private by contract; the adapter that published the part reads it back.
+    const raw = (part.raw as { messageIds?: readonly (string | number)[] } | undefined)?.messageIds
+    if (Array.isArray(raw)) {
+      for (const id of raw) if (!ids.includes(Number(id))) ids.push(Number(id))
     }
     await this.transport.delete({ chatId: Number(chatId ?? handle.target.chat.id), messageIds: ids })
   }
@@ -333,25 +441,25 @@ export class TelegramBot extends Adapter {
   /**
    * Read one platform message the store does not hold.
    *
-   * @param {import('@deepseek-ai/cordis-plugin-im-core').ChatRef} chat - its chat.
-   * @param {string} id - namespaced message id.
-   * @returns {Promise<import('@deepseek-ai/cordis-plugin-im-core').InboundMessage>}
+   * @param chat - its chat.
+   * @param id - namespaced message id.
+   * @returns the decoded message.
    */
-  async getMessage(chat, id) {
+  async getMessage(chat: ChatRef, id: string): Promise<InboundMessage> {
     const { messageId } = splitMessageId(id)
-    const described = await this.transport.message({ chatId: Number(chat.id), messageId: Number(messageId) })
-    return inboundMessage(described, { selfId: this.selfId, selfUsername: this.selfUsername, bot: this })
+    const answer = await this.transport.message({ chatId: Number(chat.id), messageId: Number(messageId) })
+    return inboundMessage(answer.message, { selfId: this.selfId, selfUsername: this.selfUsername, bot: this })
   }
 
   /**
    * One page of chat members, so `im_members` can name the people a mention addresses.
    *
-   * @param {import('@deepseek-ai/cordis-plugin-im-core').ChatRef} chat - its chat.
-   * @param {string} [cursor] - previous page's `next`.
-   * @param {number} [limit] - page size.
-   * @returns {Promise<import('@deepseek-ai/cordis-plugin-im-core').MembersPage>}
+   * @param chat - its chat.
+   * @param cursor - previous page's `next`.
+   * @param limit - page size.
+   * @returns the page.
    */
-  async members(chat, cursor, limit) {
+  async members(chat: ChatRef, cursor?: string, limit?: number): Promise<MembersPage> {
     const page = await this.transport.members({
       chatId: Number(chat.id),
       limit: limit ?? 200,
@@ -367,8 +475,13 @@ export class TelegramBot extends Adapter {
     }
   }
 
-  /** Upload tokens belong to the chat they will be sent to. */
-  resourceScope(target) {
+  /**
+   * Upload tokens belong to the chat they will be sent to.
+   *
+   * @param target - target chat.
+   * @returns the scope key.
+   */
+  resourceScope(target: Target): string {
     return String(target.chat.id)
   }
 
@@ -378,15 +491,15 @@ export class TelegramBot extends Adapter {
    * `published` decides whether `dsh-im` reports `failed` (safe to resend) or `uncertain`:
    * a platform answer means nothing was published; a lost connection means the outcome is unknown.
    *
-   * @param {unknown} error - whatever the platform call raised.
-   * @returns {PlatformError}
+   * @param error - whatever the platform call raised.
+   * @returns the classified error.
    */
-  classify(error) {
+  classify(error: unknown): PlatformError {
     if (PlatformError.is(error)) return error
     if (error instanceof TransportError) {
       const init = {
         code: error.code,
-        published: error.sent ? 'unknown' : 'no',
+        published: (error.sent ? 'unknown' : 'no') as 'no' | 'unknown',
         ...(error.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs }),
       }
       switch (error.code) {
@@ -405,23 +518,39 @@ export class TelegramBot extends Adapter {
         case 'timeout':
           return new PlatformError('retryable', error.message, init)
         default:
-          return new PlatformError(error.status >= 500 || error.code === 'platform_error'
+          return new PlatformError(error.code === 'platform_error'
             ? 'fatal'
             : 'invalid', error.message, init)
       }
     }
-    return new PlatformError('fatal', error instanceof Error ? error.message : String(error), { cause: error })
+    return new PlatformError('fatal', messageOf(error), { cause: error })
   }
 
-  /** Topic placement: an explicit thread, else the one the answered message lived in. */
-  threadIdOf(target) {
+  /**
+   * Topic placement: an explicit thread, else the one the answered message lived in.
+   *
+   * @param target - target chat.
+   * @returns the thread id, or undefined when the part is not in a topic.
+   */
+  threadIdOf(target: Target): number | undefined {
     if (typeof target.thread === 'string' && target.thread !== '') {
       const threadId = Number(target.thread)
       return Number.isFinite(threadId) ? threadId : undefined
     }
-    const threadId = target.referrer?.threadId
+    // `Target.referrer` is adapter-defined by contract: this adapter stores the thread it answers in.
+    const threadId = (target.referrer as { threadId?: unknown } | undefined)?.threadId
     return typeof threadId === 'number' ? threadId : undefined
   }
+}
+
+/**
+ * Render a thrown value as the text an operator reads in the log.
+ *
+ * @param error - whatever was thrown.
+ * @returns its message, or the value itself when it is not an `Error`.
+ */
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
 
 export default TelegramBot

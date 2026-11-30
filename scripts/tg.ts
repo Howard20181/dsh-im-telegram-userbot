@@ -28,12 +28,12 @@
  */
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { GramjsTransport } from '../src/transport/gramjs.ts'
-import { resolveApiCredentialsForScript } from '../src/credentials.ts'
-import { resolveSessionForScript } from '../src/sessions.ts'
+import { GramjsTransport } from '../lib/transport/gramjs.js'
+import { resolveApiCredentialsForScript } from '../lib/credentials.js'
+import { resolveSessionForScript } from '../lib/sessions.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
@@ -41,7 +41,7 @@ const command = args[0]
 
 /** Read `KEY=VALUE` lines without printing the values. */
 async function readDotenv(path) {
-  const values = {}
+  const values: Record<string, string> = {}
   const text = await readFile(path, 'utf8').catch(() => '')
   for (const line of text.split('\n')) {
     const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s*$/.exec(line)
@@ -422,7 +422,12 @@ async function connect() {
   return transport
 }
 
-function fail(message) {
+/**
+ * Report a failure and end the process, so a guard needs no fall-through path.
+ *
+ * @param message - the line the operator sees.
+ */
+function fail(message): never {
   console.error(message)
   process.exit(1)
 }
@@ -435,6 +440,29 @@ function chatIdOf(value) {
   const parsed = Number(text)
   if (!Number.isFinite(parsed)) fail(`无法解析会话 ${text}`)
   return parsed
+}
+
+/**
+ * The peer a transport call takes.
+ *
+ * `--chat` may be a username, which gramjs resolves by name; the transport's published
+ * signatures type the peer as a number although its entity lookup accepts either form.
+ *
+ * @param chatId - marked numeric id or username, as {@link chatIdOf} reports it.
+ * @returns the same peer, typed as the transport declares it.
+ */
+function peerOf(chatId: string | number): number {
+  return chatId as number
+}
+
+/**
+ * Whether the value is a restriction mode the transport accepts.
+ *
+ * @param value - candidate from `--mode`.
+ * @returns true for `mute`, `kick` or `release`.
+ */
+function isRestrictMode(value): value is 'mute' | 'kick' | 'release' {
+  return value === 'mute' || value === 'kick' || value === 'release'
 }
 
 const transport = await connect()
@@ -494,7 +522,7 @@ try {
     let title = String(chatId)
     while (read < total) {
       const page = await transport.messages({
-        chatId,
+        chatId: peerOf(chatId),
         limit: Math.min(2000, total - read),
         fromSelf,
         ...(cursor === undefined ? {} : { beforeId: cursor }),
@@ -535,7 +563,7 @@ try {
     const before = flag('before', undefined)
     const after = flag('after', undefined)
     const page = await transport.messages({
-      chatId,
+      chatId: peerOf(chatId),
       limit: count,
       fromSelf: flag('from-me', false) === true,
       ...(before === undefined || before === true ? {} : { beforeId: Number(before) }),
@@ -548,7 +576,7 @@ try {
       .map(message => message.replyToId)
     for (const id of new Set(missing)) {
       try {
-        const quoted = await transport.message({ chatId, messageId: id })
+        const quoted = await transport.message({ chatId: peerOf(chatId), messageId: id })
         quotes.set(id, quoted.message.text)
       } catch {
         // A deleted target leaves the quote empty; the reference itself is still reported.
@@ -556,7 +584,7 @@ try {
       }
     }
     // Attribution needs the admin list: a hidden poster is only named through their rank.
-    const admins = await transport.admins({ chatId }).then(result => result.admins).catch(() => [])
+    const admins = await transport.admins({ chatId: peerOf(chatId) }).then(result => result.admins).catch(() => [])
     const byRank = new Map()
     for (const admin of admins) {
       if (admin.rank === '') continue
@@ -596,7 +624,8 @@ try {
           from: slice[0].id,
           to: slice.at(-1).id,
           count: slice.length,
-          time: slice[0].time ?? '',
+          // A described message reports `date`, not the formatted `time` this key holds.
+          time: '',
         })
       }
       const first = page.messages[0]
@@ -631,8 +660,8 @@ try {
     }
   } else if (command === 'mentions') {
     const chatId = chatIdOf(chatArg)
-    const { messages } = await transport.mentions({ chatId, limit })
-    const admins = await transport.admins({ chatId }).then(result => result.admins).catch(() => [])
+    const { messages } = await transport.mentions({ chatId: peerOf(chatId), limit })
+    const admins = await transport.admins({ chatId: peerOf(chatId) }).then(result => result.admins).catch(() => [])
     const byRank = new Map()
     for (const admin of admins) {
       if (admin.rank === '') continue
@@ -661,7 +690,7 @@ try {
     }
   } else if (command === 'stats') {
     const chatId = chatIdOf(chatArg)
-    const page = await transport.messages({ chatId, limit })
+    const page = await transport.messages({ chatId: peerOf(chatId), limit })
     const messages = page.messages
     const bySender = new Map()
     const byDay = new Map()
@@ -699,7 +728,7 @@ try {
     } else if (messages.length === 0) {
       console.log('(没有消息)')
     } else {
-      console.log(`${summary.chat.title} (${chatId})`)
+      console.log(`${messages[0].chat.title} (${chatId})`)
       console.log(`  messages=${summary.count} hasMore=${summary.hasMore} chars=${summary.chars} replies=${summary.replies} mentions=${summary.mentions}`)
       console.log(`  span: ${summary.from.slice(0, 16).replace('T', ' ')} .. ${summary.to.slice(0, 16).replace('T', ' ')}`)
       console.log(`  media: ${summary.media.map(([kind, count]) => `${kind}=${count}`).join(' ')}`)
@@ -710,7 +739,7 @@ try {
     }
   } else if (command === 'admins') {
     const chatId = chatIdOf(chatArg)
-    const { admins } = await transport.admins({ chatId })
+    const { admins } = await transport.admins({ chatId: peerOf(chatId) })
     if (json) {
       console.log(JSON.stringify({ admins }, null, 2))
     } else {
@@ -722,8 +751,8 @@ try {
   } else if (command === 'message') {
     const chatId = chatIdOf(chatArg)
     if (idArg === undefined || idArg === true) fail('需要 --id <消息编号>')
-    const { message } = await transport.message({ chatId, messageId: Number(idArg) })
-    const admins = await transport.admins({ chatId }).then(result => result.admins).catch(() => [])
+    const { message } = await transport.message({ chatId: peerOf(chatId), messageId: Number(idArg) })
+    const admins = await transport.admins({ chatId: peerOf(chatId) }).then(result => result.admins).catch(() => [])
     const byRank = new Map()
     for (const admin of admins) {
       if (admin.rank === '') continue
@@ -774,7 +803,7 @@ try {
         mediaToken = uploaded.token
       }
       const result = await transport.send({
-        chatId,
+        chatId: peerOf(chatId),
         text: caption,
         ...(mediaToken === undefined ? {} : { mediaToken, mediaKind: kind }),
         ...(replyTo === undefined ? {} : { replyTo }),
@@ -827,7 +856,7 @@ try {
       console.log(`[dry-run] 将要把贴纸包 ${setName} 的第 ${index} 个贴纸发到 ${chatId}`)
       console.log('加 --send 才真正发送')
     } else {
-      const result = await transport.sendSticker({ chatId, shortName: String(setName), index })
+      const result = await transport.sendSticker({ chatId: peerOf(chatId), shortName: String(setName), index })
       const channel = channelIdOf(chatId)
       console.log(`已发送贴纸 messageId=${result.messageId}${channel === null ? '' : ` https://t.me/c/${channel}/${result.messageId}`}`)
     }
@@ -838,7 +867,7 @@ try {
       console.log(`[dry-run] 将要把收藏的第 ${index} 个动图发到 ${chatId}`)
       console.log('加 --send 才真正发送')
     } else {
-      const result = await transport.sendGif({ chatId, index })
+      const result = await transport.sendGif({ chatId: peerOf(chatId), index })
       const channel = channelIdOf(chatId)
       console.log(`已发送动图 messageId=${result.messageId}${channel === null ? '' : ` https://t.me/c/${channel}/${result.messageId}`}`)
     }
@@ -858,15 +887,17 @@ try {
     const out = flag('out', join(ROOT, 'state', 'media', `${file.name}.${extension}`))
     await mkdir(dirname(resolve(String(out))), { recursive: true })
     await writeFile(resolve(String(out)), file.data)
+    // Only a sticker advertises an emoji; a saved GIF's file carries none.
+    const emoji = 'emoji' in file ? file.emoji : undefined
     if (json) {
-      console.log(JSON.stringify({ path: resolve(String(out)), mime: file.mime, size: file.data.length, emoji: file.emoji ?? '' }, null, 2))
+      console.log(JSON.stringify({ path: resolve(String(out)), mime: file.mime, size: file.data.length, emoji: emoji ?? '' }, null, 2))
     } else {
-      console.log(`${resolve(String(out))} ${file.mime} ${file.data.length} bytes${file.emoji === undefined ? '' : ` emoji=${JSON.stringify(file.emoji)}`}`)
+      console.log(`${resolve(String(out))} ${file.mime} ${file.data.length} bytes${emoji === undefined ? '' : ` emoji=${JSON.stringify(emoji)}`}`)
       console.log('用 read_image 看一眼再决定发不发；动图/动画贴纸用 ffmpeg 抽帧')
     }
   } else if (command === 'rights') {
     const chatId = chatIdOf(chatArg)
-    const rights = await transport.rights(chatId)
+    const rights = await transport.rights(peerOf(chatId))
     const granted = Object.keys(rights.rights)
     if (json) {
       console.log(JSON.stringify(rights, null, 2))
@@ -885,7 +916,7 @@ try {
     const userFlag = flag('user', undefined)
     if (userFlag === undefined || userFlag === true) fail('需要 --user <用户 id 或 @username>')
     const mode = command === 'unban' ? 'release' : String(flag('mode', 'mute'))
-    if (!['mute', 'kick', 'release'].includes(mode)) fail('--mode 只能是 mute、kick 或 release')
+    if (!isRestrictMode(mode)) fail('--mode 只能是 mute、kick 或 release')
     const until = flag('until', undefined)
     const untilSeconds = until === undefined || until === true ? 0 : Number(until)
     if (flag('send', false) !== true) {
@@ -893,7 +924,7 @@ try {
       console.log('加 --send 才真正执行')
     } else {
       await transport.restrict({
-        chatId,
+        chatId: peerOf(chatId),
         userId: String(userFlag),
         mode,
         ...(untilSeconds > 0 ? { until: untilSeconds } : {}),
@@ -908,7 +939,7 @@ try {
       console.log(`[dry-run] 将${unpin ? '取消置顶' : '置顶'} ${chatId} 的 #${idArg}`)
       console.log('加 --send 才真正执行')
     } else {
-      await transport.pin({ chatId, messageId: Number(idArg), unpin, silent: flag('silent', false) === true })
+      await transport.pin({ chatId: peerOf(chatId), messageId: Number(idArg), unpin, silent: flag('silent', false) === true })
       console.log(`已${unpin ? '取消置顶' : '置顶'} #${idArg}`)
     }
   } else if (command === 'style') {
@@ -947,7 +978,7 @@ try {
     }
   } else if (command === 'reactors') {
     const chatId = chatIdOf(chatArg)
-    const report = await transport.reactionReport({ chatId, limit })
+    const report = await transport.reactionReport({ chatId: peerOf(chatId), limit })
     if (json) {
       console.log(JSON.stringify(report, null, 2))
     } else {
@@ -966,7 +997,7 @@ try {
   } else if (command === 'reactions') {
     const chatId = chatIdOf(chatArg)
     if (idArg === undefined || idArg === true) fail('需要 --id <消息编号>')
-    const result = await transport.reactions({ chatId, messageId: Number(idArg) })
+    const result = await transport.reactions({ chatId: peerOf(chatId), messageId: Number(idArg) })
     if (json) {
       console.log(JSON.stringify(result, null, 2))
     } else if (result.counts.length === 0) {
@@ -991,7 +1022,7 @@ try {
       console.log(String(body))
       console.log('加 --send 才真正修改')
     } else {
-      const result = await transport.edit({ chatId, messageId: Number(idArg), text: String(body) })
+      const result = await transport.edit({ chatId: peerOf(chatId), messageId: Number(idArg), text: String(body) })
       console.log(`已修改 messageId=${result.messageId}（原消息保留编号，群里显示「已编辑」）`)
     }
   } else if (command === 'delete') {
@@ -1006,7 +1037,7 @@ try {
       console.log(`[dry-run] 将要删除 ${chatId} 中的 ${targets.map(id => `#${id}`).join(', ')}（对所有人撤销）`)
       console.log('加 --send 才真正删除')
     } else {
-      const result = await transport.delete({ chatId, messageIds: targets })
+      const result = await transport.delete({ chatId: peerOf(chatId), messageIds: targets })
       const ledger = await readLedger()
       let changed = false
       for (const id of targets) {
@@ -1029,7 +1060,7 @@ try {
       console.log(`[dry-run] 将要把 ${fromChatId} 的 #${idArg} 转发到 ${toChatId}`)
       console.log('加 --send 才真正转发')
     } else {
-      const result = await transport.forward({ fromChatId, toChatId, messageIds: [Number(idArg)] })
+      const result = await transport.forward({ fromChatId: peerOf(fromChatId), toChatId: peerOf(toChatId), messageIds: [Number(idArg)] })
       const channel = channelIdOf(toChatId)
       const link = channel === null || result.messageIds.length === 0 ? '' : ` https://t.me/c/${channel}/${result.messageIds[0]}`
       console.log(`已转发 messageId=${result.messageIds.join(',')}${link}`)
@@ -1037,7 +1068,7 @@ try {
   } else if (command === 'media') {
     const chatId = chatIdOf(chatArg)
     if (idArg === undefined || idArg === true) fail('需要 --id <消息编号>')
-    const file = await transport.download({ chatId, messageId: Number(idArg) })
+    const file = await transport.download({ chatId: peerOf(chatId), messageId: Number(idArg) })
     const extension = file.mime.includes('webp') ? 'webp'
       : file.mime.includes('png') ? 'png'
         : file.mime.includes('gif') ? 'gif'

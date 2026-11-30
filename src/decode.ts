@@ -16,12 +16,99 @@
  */
 
 import { h, normalize } from '@deepseek-ai/cordis-plugin-im-core'
+import type { ChatRef, Element, InboundMessage, UserRef } from '@deepseek-ai/cordis-plugin-im-core'
+
+/** The chat one message belongs to, as the transport describes it. */
+export interface DescribedChat {
+  id: number
+  /** `user` for a private chat, `group` or `channel` otherwise. */
+  kind: string
+  title?: string
+  /** A public channel's username; empty on a chat without one. */
+  username?: string
+}
+
+/** The account that posted one message. */
+export interface DescribedSender {
+  id: number
+  name?: string
+  username?: string
+  isBot?: boolean
+  /** A group's hidden administrator, whose name the platform withholds. */
+  anonymous?: boolean
+  /** The title the sender signed this message with, when it differs from the member rank. */
+  rank?: string
+}
+
+/** One text entity: `offset` and `length` count UTF-16 code units into the message text. */
+export interface DescribedEntity {
+  type: string
+  offset: number
+  length: number
+  /** The user of a `text_mention`. */
+  userId?: number
+  /** The target of a `text_link`. */
+  url?: string
+}
+
+/** The media attachment of one message. */
+export interface DescribedMedia {
+  /** `photo`, `sticker`, `video`, `video_note`, `animation`, `voice`, `audio` or `document`. */
+  kind: string
+  name?: string
+  mime?: string
+  size?: number
+  width?: number
+  height?: number
+  duration?: number
+}
+
+/** One platform message as the transport describes it (`GramjsTransport.describe`). */
+export interface DescribedMessage {
+  id: number
+  chat: DescribedChat
+  sender?: DescribedSender
+  /** Milliseconds since the epoch. */
+  date?: number
+  text?: string
+  entities?: DescribedEntity[]
+  media?: DescribedMedia | null
+  /** The message this one answers. */
+  replyToId?: number
+  /** The forum topic it is posted in. */
+  threadId?: number
+}
+
+/** The adapter hook the decoder calls: the `satori:` URL serving one message's media. */
+export interface MediaUrlSource {
+  mediaUrl(request: { chatId: string, messageId: number }): string
+}
+
+/** What one inbound message needs from the adapter. */
+export interface InboundEnv {
+  /** The authorized account's own id, so a `text_mention` of it sets `mentions.self`. */
+  selfId: string
+  /** The authorized account's own username, so a `mention` of it sets `mentions.self`. */
+  selfUsername: string
+  bot: MediaUrlSource
+}
+
+/** What {@link contentOf} needs: the chat the message belongs to, plus the {@link InboundEnv}. */
+export interface ContentEnv extends InboundEnv {
+  chatId: string
+}
+
+/** One entity type of an inline style and the element tag it wraps a run in. */
+type InlineStyle = readonly [
+  'spoiler' | 'underline' | 'strike' | 'italic' | 'bold',
+  'spoiler' | 'u' | 's' | 'i' | 'b',
+]
 
 /**
  * Telegram entity type → element tag, outermost first: the order fixes the nesting of a run
  * covered by several overlapping entities.
  */
-const INLINE_STYLES = [
+const INLINE_STYLES: readonly InlineStyle[] = [
   ['spoiler', 'spoiler'],
   ['underline', 'u'],
   ['strike', 's'],
@@ -29,21 +116,24 @@ const INLINE_STYLES = [
   ['bold', 'b'],
 ]
 
-/** @param {number} value @param {number} max */
-const clamp = (value, max) => Math.max(0, Math.min(value, max))
+/** One entity clipped to the message text, with its resolved `[start, end)` range. */
+type InlineSpan = DescribedEntity & { start: number, end: number }
+
+/** @param value @param max */
+const clamp = (value: number, max: number) => Math.max(0, Math.min(value, max))
 
 /** The platform chat id as the string the core stores and hands back as `Target.chat.id`. */
-export function chatIdOf(described) {
+export function chatIdOf(described: DescribedMessage): string {
   return String(described.chat.id)
 }
 
 /** The namespaced platform message id (see the module documentation). */
-export function messageIdOf(chatId, messageId) {
+export function messageIdOf(chatId: string, messageId: string | number): string {
   return `${chatId}:${messageId}`
 }
 
 /** Split a namespaced message id back into its chat and platform parts. */
-export function splitMessageId(id) {
+export function splitMessageId(id: string): { chatId: string | null, messageId: string } {
   const at = String(id).lastIndexOf(':')
   if (at <= 0) return { chatId: null, messageId: String(id) }
   return { chatId: String(id).slice(0, at), messageId: String(id).slice(at + 1) }
@@ -53,14 +143,14 @@ export function splitMessageId(id) {
  * Build the element tree of one message body: text runs wrapped by their entities, then one
  * block per media element.
  *
- * @param {object} described - described platform message.
- * @param {object} env - `{ chatId, selfId, bot }`.
- * @returns {import('@deepseek-ai/cordis-plugin-im-core').Element<'message'>}
+ * @param described - described platform message.
+ * @param env - `{ chatId, selfId, bot }`.
+ * @returns the `<message>` root carrying that body.
  */
-export function contentOf(described, env) {
+export function contentOf(described: DescribedMessage, env: ContentEnv): Element<'message'> {
   const text = described.text ?? ''
   const entities = Array.isArray(described.entities) ? described.entities : []
-  const children = []
+  const children: Element[] = []
   if (text !== '') children.push(h('p', ...inlineNodes(text, entities)))
   const media = mediaElement(described, env)
   if (media !== null) children.push(h('p', media))
@@ -72,8 +162,8 @@ export function contentOf(described, env) {
 }
 
 /** Text runs at every entity boundary, each decorated with the entities covering it whole. */
-function inlineNodes(text, entities) {
-  const spans = entities
+function inlineNodes(text: string, entities: DescribedEntity[]): Element[] {
+  const spans: InlineSpan[] = entities
     .filter(entity => typeof entity.offset === 'number' && typeof entity.length === 'number')
     .map(entity => ({
       ...entity,
@@ -87,7 +177,7 @@ function inlineNodes(text, entities) {
     bounds.add(span.end)
   }
   const points = [...bounds].sort((left, right) => left - right)
-  const nodes = []
+  const nodes: Element[] = []
   for (let index = 0; index < points.length - 1; index++) {
     const start = points[index]
     const end = points[index + 1]
@@ -100,8 +190,8 @@ function inlineNodes(text, entities) {
 }
 
 /** One text run: the first structural entity builds the element, the inline ones wrap it. */
-function decorate(segment, active) {
-  const byType = type => active.find(entity => entity.type === type)
+function decorate(segment: string, active: InlineSpan[]): Element {
+  const byType = (type: string) => active.find(entity => entity.type === type)
   const link = byType('text_link')
   const mention = byType('text_mention')
   const username = byType('mention')
@@ -112,7 +202,8 @@ function decorate(segment, active) {
 
   if (pre !== undefined) return h('pre', segment)
   if (code !== undefined) return h('code', segment)
-  if (link !== undefined) return h('a', { href: link.url }, segment)
+  // A `text_link` entity always carries the URL it was created with.
+  if (link !== undefined) return h('a', { href: link.url! }, segment)
   if (url !== undefined) return h('a', { href: segment }, segment)
   if (email !== undefined) return h('a', { href: `mailto:${segment}` }, segment)
   if (mention !== undefined) {
@@ -123,7 +214,7 @@ function decorate(segment, active) {
     return h('at', { type: 'user', id: handle, name: handle })
   }
 
-  let node = h('text', { content: segment })
+  let node: Element = h('text', { content: segment })
   for (const [entity, tag] of INLINE_STYLES) {
     if (byType(entity) !== undefined) node = h(tag, node)
   }
@@ -131,7 +222,7 @@ function decorate(segment, active) {
 }
 
 /** The media element of one message, or null. `src` is a `satori:` URL served by this bot. */
-function mediaElement(described, env) {
+function mediaElement(described: DescribedMessage, env: ContentEnv): Element | null {
   const media = described.media
   if (media === undefined || media === null) return null
   const src = env.bot.mediaUrl({ chatId: env.chatId, messageId: described.id })
@@ -155,11 +246,11 @@ function mediaElement(described, env) {
 /**
  * Everything the core stores about one inbound message.
  *
- * @param {object} described - described platform message.
- * @param {{ selfId: string, selfUsername: string, bot: object }} env
- * @returns {import('@deepseek-ai/cordis-plugin-im-core').InboundMessage}
+ * @param described - described platform message.
+ * @param env - `{ selfId, selfUsername, bot }`.
+ * @returns the record the core stores.
  */
-export function inboundMessage(described, env) {
+export function inboundMessage(described: DescribedMessage, env: InboundEnv): InboundMessage {
   const chatId = chatIdOf(described)
   const threadId = typeof described.threadId === 'number' ? described.threadId : null
   const replyToId = typeof described.replyToId === 'number' ? described.replyToId : null
@@ -183,7 +274,7 @@ export function inboundMessage(described, env) {
 }
 
 /** The `ChatRef` of a message: a private chat is `direct`, everything else is a `group`. */
-export function chatRef(described) {
+export function chatRef(described: DescribedMessage): ChatRef {
   const chat = described.chat ?? { id: 0, kind: 'group', title: '' }
   return {
     id: String(chat.id),
@@ -194,13 +285,13 @@ export function chatRef(described) {
 }
 
 /** Who a message mentions. Telegram has no `@all`; `self` drives the `addressed` rule. */
-function mentionsOf(described, env) {
+function mentionsOf(described: DescribedMessage, env: InboundEnv): InboundMessage['mentions'] {
   let self = false
-  const users = []
-  const seen = new Set()
+  const users: UserRef[] = []
+  const seen = new Set<string>()
   for (const entity of described.entities ?? []) {
-    let id
-    let name
+    let id: string
+    let name: string | undefined
     if (entity.type === 'text_mention' && entity.userId !== undefined) {
       id = String(entity.userId)
       if (id === env.selfId) self = true
