@@ -281,6 +281,32 @@ export class SessionStore {
   }
 
   /**
+   * The catalog exactly as stored, without any health check.
+   *
+   * @returns {Promise<{ sessions: Record<string,string>, active: string }>} the raw catalog.
+   */
+  async raw() {
+    const sessions = parseSessions(await readRef(this.ctx, SESSIONS_REF))
+    const stored = await readRef(this.ctx, ACTIVE_ACCOUNT_REF)
+    return { sessions, active: typeof stored === 'string' ? stored : '' }
+  }
+
+  /**
+   * Replace the catalog, writing only what actually changed.
+   *
+   * @param {{ sessions: Record<string,string>, active: string }} next - the new catalog.
+   * @returns {Promise<void>} resolves once the store matches.
+   */
+  async replace(next) {
+    const current = await this.raw()
+    const sameSessions = formatSessions(current.sessions) === formatSessions(next.sessions)
+    if (!sameSessions) await writeRef(this.ctx, SESSIONS_REF, formatSessions(next.sessions))
+    if (next.active !== '' && current.active !== next.active) {
+      await writeRef(this.ctx, ACTIVE_ACCOUNT_REF, next.active)
+    }
+  }
+
+  /**
    * The label the store considers active: the stored pointer, else the only account, else `default`.
    *
    * @param {Record<string, string>} sessions - the catalog.
