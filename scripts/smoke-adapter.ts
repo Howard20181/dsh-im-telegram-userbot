@@ -23,8 +23,8 @@ import { Context } from '@deepseek-ai/cordis'
 import Http from '@deepseek-ai/cordis-plugin-http'
 import Satori, { Status, h } from '@deepseek-ai/cordis-plugin-im-core'
 
-import TelegramBot from '../src/index.js'
-import { resolveApiCredentialsForScript } from '../src/credentials.js'
+import TelegramBot from '../src/index.ts'
+import { resolveApiCredentialsForScript } from '../src/credentials.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const DEFAULT_CHAT = '-1001234567890'

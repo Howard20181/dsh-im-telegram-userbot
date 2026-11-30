@@ -16,8 +16,8 @@ import { TelegramClient, Api } from 'telegram'
 import { computeCheck } from 'telegram/Password.js'
 import { StringSession } from 'telegram/sessions/index.js'
 
-import { isCredentialService } from './credentials.js'
-import { SessionStore } from './sessions.js'
+import { isCredentialService } from './credentials.ts'
+import { SessionStore } from './sessions.ts'
 
 /** How long one QR round waits before asking for the next token. */
 const QR_POLL_MS = 5000

@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { TelegramClient } from 'telegram'
 import { StringSession } from 'telegram/sessions/index.js'
 
-import { resolveApiCredentialsForScript } from '../src/credentials.js'
+import { resolveApiCredentialsForScript } from '../src/credentials.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)

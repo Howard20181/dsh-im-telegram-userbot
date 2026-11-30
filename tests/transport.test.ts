@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { GramjsTransport, TransportError } from '../src/transport/gramjs.js'
+import { GramjsTransport, TransportError } from '../src/transport/gramjs.ts'
 
 const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }
 

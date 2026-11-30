@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { present } from '../src/account.js'
+import { present } from '../src/account.ts'
 
 /** A disconnected view with no prepared account and no sign-in page. */
 const account = (me, extra = {}) => ({ me, operation: null, result: null, error: '', accounts: [], canLogin: false, ...extra })

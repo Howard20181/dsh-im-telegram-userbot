@@ -4,9 +4,9 @@
  * @module dsh-im-telegram-userbot/transport
  */
 
-export { GramjsTransport, TransportError } from './gramjs.js'
+export { GramjsTransport, TransportError } from './gramjs.ts'
 
-import { GramjsTransport } from './gramjs.js'
+import { GramjsTransport } from './gramjs.ts'
 
 /**
  * Build the transport for this account.

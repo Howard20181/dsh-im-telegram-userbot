@@ -24,7 +24,7 @@ import { readFileSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { isCredentialService, parseCredentialRefs } from './credentials.js'
+import { isCredentialService, parseCredentialRefs } from './credentials.ts'
 
 /** Reference holding the JSON catalog. */
 export const SESSIONS_REF = 'TG_SESSIONS'

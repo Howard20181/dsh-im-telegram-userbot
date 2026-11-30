@@ -6,7 +6,7 @@ import { test } from 'node:test'
 
 import { Context, Service } from '@deepseek-ai/cordis'
 
-import { present, registerAccount } from '../src/account.js'
+import { present, registerAccount } from '../src/account.ts'
 
 /** Stand-in for the UI bundle's registry; it records the accounts plugins register. */
 class FakeAccounts extends Service {

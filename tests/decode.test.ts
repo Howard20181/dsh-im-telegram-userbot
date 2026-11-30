@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import { toText } from '@deepseek-ai/cordis-plugin-im-core'
 
-import { chatRef, contentOf, inboundMessage, messageIdOf, splitMessageId } from '../src/decode.js'
+import { chatRef, contentOf, inboundMessage, messageIdOf, splitMessageId } from '../src/decode.ts'
 
 /** The bot surface decode needs: the internal media URL of one message. */
 const bot = { mediaUrl: ({ chatId, messageId }) => `satori:telegram/42/media?chat=${chatId}&message=${messageId}` }

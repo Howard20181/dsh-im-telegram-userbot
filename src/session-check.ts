@@ -15,7 +15,7 @@
 import { TelegramClient } from 'telegram'
 import { StringSession } from 'telegram/sessions/index.js'
 
-import { MIN_SESSION_LENGTH, isAccountLabel } from './sessions.js'
+import { MIN_SESSION_LENGTH, isAccountLabel } from './sessions.ts'
 
 /** How long one account gets to answer before it counts as unverified rather than dead. */
 const CHECK_TIMEOUT_MS = 20_000

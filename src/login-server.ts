@@ -14,7 +14,7 @@ import { randomBytes } from 'node:crypto'
 
 import qrcode from 'qrcode-generator'
 
-import { LOGIN_PAGE } from './login-page.js'
+import { LOGIN_PAGE } from './login-page.ts'
 
 /** Largest JSON body accepted by one request. */
 const MAX_BODY = 1 << 20
@@ -22,7 +22,7 @@ const MAX_BODY = 1 << 20
 /** One short-lived login server. */
 export class LoginServer {
   /**
-   * @param {import('./login-service.js').LoginService} login - the login state machine.
+   * @param {import('./login-service.ts').LoginService} login - the login state machine.
    * @param {object} logger - logger with `warn`.
    */
   constructor(login, logger) {
