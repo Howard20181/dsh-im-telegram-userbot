@@ -1,22 +1,32 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { present } from '../src/account.ts'
+import { present, type ConnectorAccountCommand } from '../lib/account.js'
 
 /** A disconnected view with no prepared account and no sign-in page. */
 const account = (me, extra = {}) => ({ me, operation: null, result: null, error: '', accounts: [], canLogin: false, ...extra })
 
+/**
+ * The page operation one button starts.
+ *
+ * @param command - what the button does.
+ * @returns the operation of a start button, or undefined for the cancel and open commands.
+ */
+function operationOf(command: ConnectorAccountCommand): string | undefined {
+  return command.kind === 'start' ? command.operation : undefined
+}
+
 test('an account with no session offers only a check', () => {
   const display = present({ account: account(null) })
   assert.equal(display.phase, 'disconnected')
-  assert.deepEqual(display.buttons.map(button => button.command.operation), ['check'])
+  assert.deepEqual(display.buttons.map(button => operationOf(button.command)), ['check'])
   assert.equal(display.status.zh, '未登录')
   assert.deepEqual(display.connect, { kind: 'start', operation: 'check' })
 })
 
 test('missing API credentials are reported as a note, not as a second button', () => {
   const display = present({ account: account(null, { apiConfigured: false }) })
-  assert.deepEqual(display.buttons.map(button => button.command.operation), ['check'])
+  assert.deepEqual(display.buttons.map(button => operationOf(button.command)), ['check'])
   assert.match(display.notes.map(note => note.text.zh).join(' '), /API 凭据未配置/)
   assert.match(display.notes.map(note => note.text.zh).join(' '), /点「配置」/)
 })
@@ -30,7 +40,7 @@ test('a connected account reports who it is and the active session file', () => 
   })
   assert.equal(display.phase, 'connected')
   assert.match(display.status.zh, /Alice/)
-  assert.deepEqual(display.buttons.map(button => button.command.operation), ['switch:work', 'check'])
+  assert.deepEqual(display.buttons.map(button => operationOf(button.command)), ['switch:work', 'check'])
   assert.deepEqual(display.notes.map(note => note.text.zh), ['@alice', '当前账号：main'])
 })
 
@@ -41,7 +51,7 @@ test('a connected account can still sign in another one', () => {
       { canSignInNewAccount: true, accounts: [{ name: 'main', path: 'x', active: true }] },
     ),
   })
-  assert.deepEqual(display.buttons.map(button => button.command.operation), ['login', 'check'])
+  assert.deepEqual(display.buttons.map(button => operationOf(button.command)), ['login', 'check'])
   assert.equal(display.buttons[0].label.zh, '登录新账号')
 })
 
