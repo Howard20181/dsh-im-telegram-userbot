@@ -1,7 +1,11 @@
 name: Release
 
-# Tagging is the only thing that publishes: `v0.19.0` publishes whatever `package.json` says,
-# so the version is bumped in the release commit rather than on every change.
+# Tagging is the only thing that publishes: `v0.19.0` publishes whatever `package.json` says, so
+# the version is bumped in the release commit rather than on every change.
+#
+# Authentication is npm trusted publishing: this workflow holds no token. The package's
+# trusted-publisher entry on npm names this repository and this file, and GitHub's OIDC identity
+# is exchanged for a short-lived credential at publish time — which also carries provenance.
 on:
   push:
     tags: ['v*']
@@ -14,7 +18,7 @@ on:
 
 permissions:
   contents: write # create the GitHub release
-  id-token: write # npm provenance
+  id-token: write # OIDC identity for npm trusted publishing
 
 jobs:
   publish:
@@ -27,6 +31,10 @@ jobs:
           node-version: '24.x'
           cache: npm
           registry-url: 'https://registry.npmjs.org'
+
+      # Trusted publishing needs npm 11.5.1 or newer; the bundled one may be older.
+      - name: Use a current npm
+        run: npm install --global npm@latest
 
       - name: Install
         run: npm ci
@@ -48,11 +56,12 @@ jobs:
             exit 1
           fi
 
+      # No NODE_AUTH_TOKEN: npm exchanges the workflow's OIDC identity for a credential, and
+      # refuses the publish if the tag, repository, or workflow does not match the trusted
+      # publisher configured for the package.
       - name: Publish to npm
         if: startsWith(github.ref, 'refs/tags/v')
-        run: npm publish --access public --provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public
 
       - name: Pack without publishing
         if: github.event_name == 'workflow_dispatch' && inputs.dry-run
