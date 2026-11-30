@@ -114,6 +114,9 @@ function credentialResolver(
     // The session rides along: the transport prefers a resolved session over the file, so a
     // switch in the credential store reaches the next connection with no file involved.
     const active = await store.active().catch(() => null)
+    // One line an operator can read when a connection reports missing credentials: it names the
+    // source that answered and the account the session came from, never the secret itself.
+    logger.info(`[telegram] 凭据来源 ${api.source}；账号 ${active?.name ?? '(无)'}；会话 ${active?.session.length ?? 0} 字符`)
     return { ...api, session: active?.session ?? '', account: active?.name ?? '' }
   }
 }
@@ -279,7 +282,11 @@ export class TelegramBot extends Adapter<ResolvedConfig, Record<string, BotMode>
   }
 
   /**
-   * While unauthorized, poll the transport so a login finished elsewhere goes online by itself.
+   * While unauthorized, retry the connection so a login finished elsewhere goes online by itself.
+   *
+   * A retry, not a status read: the transport resolves credentials on every `start()`, so this also
+   * recovers from a boot where the adapter mounted before the credential service was reachable.
+   * An unauthorized start returns before it builds a client, so retrying costs two credential reads.
    *
    * @returns nothing; the poll keeps running until the session is adopted or the bot disconnects.
    */
@@ -290,7 +297,7 @@ export class TelegramBot extends Adapter<ResolvedConfig, Record<string, BotMode>
         await new Promise<void>(resolve => setTimeout(resolve, 5000))
         if (this._abort.signal.aborted) return
         try {
-          if (this._adopt(await this.transport.status())) return
+          if (this._adopt(await this.transport.start())) return
         } catch (error) {
           this.logger.debug(`[telegram] still unauthorized: ${messageOf(error)}`)
         }
