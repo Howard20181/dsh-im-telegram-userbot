@@ -16,8 +16,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { GramjsTransport } from '../src/transport/gramjs.js'
-import { resolveApiCredentialsForScript } from '../src/credentials.js'
+import { GramjsTransport } from '../lib/transport/gramjs.js'
+import { resolveApiCredentialsForScript } from '../lib/credentials.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
@@ -28,7 +28,7 @@ const limit = Number(limitFlag >= 0 ? args[limitFlag + 1] : 20)
 
 /** Read `KEY=VALUE` lines without printing the values. */
 async function readDotenv(path) {
-  const values = {}
+  const values: Record<string, string> = {}
   const text = await readFile(path, 'utf8').catch(() => '')
   for (const line of text.split('\n')) {
     const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s*$/.exec(line)
@@ -37,7 +37,7 @@ async function readDotenv(path) {
   return values
 }
 
-const dotenv = process.env.DSH_TG_ENV_FILE === undefined
+const dotenv: Record<string, string> = process.env.DSH_TG_ENV_FILE === undefined
   ? {}
   : await readDotenv(process.env.DSH_TG_ENV_FILE)
 const resolvedApi = process.env.DSH_TG_ENV_FILE === undefined

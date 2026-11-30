@@ -6,7 +6,8 @@ import { test } from 'node:test'
 
 import { Context, Service } from '@deepseek-ai/cordis'
 
-import { present, registerAccount } from '../src/account.js'
+import { present, registerAccount, type AccountConfig, type ConnectorAccountCommand } from '../lib/account.js'
+import Config from '../lib/config.js'
 
 /** Stand-in for the UI bundle's registry; it records the accounts plugins register. */
 class FakeAccounts extends Service {
@@ -28,7 +29,28 @@ class FakeAccounts extends Service {
 const MAIN = 'SESSION-MAIN'.padEnd(360, 'a')
 const WORK = 'SESSION-WORK'.padEnd(360, 'b')
 
-async function projectWith(accounts = { main: MAIN }, active = MAIN) {
+/**
+ * The row configuration the card validates against: the prepared project plus the schema defaults
+ * of every field these tests never reach.
+ *
+ * @param project - the project directory one test prepared.
+ * @returns the configuration `registerAccount` receives.
+ */
+function hostConfig(project): AccountConfig {
+  return Config({ projectDir: project.dir, sessionStringFile: project.sessionStringFile })
+}
+
+/**
+ * The page operation one button starts.
+ *
+ * @param command - what the button does.
+ * @returns the operation of a start button, or undefined for the cancel and open commands.
+ */
+function operationOf(command: ConnectorAccountCommand): string | undefined {
+  return command.kind === 'start' ? command.operation : undefined
+}
+
+async function projectWith(accounts: Record<string, string> = { main: MAIN }, active = MAIN) {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-tg-card-'))
   const accountsDir = join(dir, 'state', 'accounts')
   await mkdir(accountsDir, { recursive: true })
@@ -81,7 +103,7 @@ async function mountCard(project, transport) {
   await ctx.plugin(FakeCredentials)
   const bot = {
     ctx,
-    config: { projectDir: project.dir, sessionStringFile: project.sessionStringFile },
+    config: hostConfig(project),
     logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
     transport,
     adopted: [],
@@ -109,7 +131,7 @@ test('the card offers a switch button for every other prepared account', async (
     assert.deepEqual(card.registration.operations.map(operation => operation.kind), ['check', 'switch:work'])
     const display = present(card.registration.source.snapshot())
     assert.equal(display.phase, 'connected')
-    assert.ok(display.buttons.some(button => button.command.operation === 'switch:work'))
+    assert.ok(display.buttons.some(button => operationOf(button.command) === 'switch:work'))
     assert.match(display.notes.at(-1).text.zh, /main/)
   } finally {
     await card.dispose()
@@ -129,7 +151,7 @@ test('a connected card still offers the new-account sign-in', async () => {
     const display = present(card.registration.source.snapshot())
     assert.equal(display.phase, 'connected')
     assert.ok(
-      display.buttons.some(button => button.command.operation === 'login'),
+      display.buttons.some(button => operationOf(button.command) === 'login'),
       'the sign-in button must survive a connected account',
     )
   } finally {

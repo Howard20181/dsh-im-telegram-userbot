@@ -23,15 +23,15 @@ import { Context } from '@deepseek-ai/cordis'
 import Http from '@deepseek-ai/cordis-plugin-http'
 import Satori, { Status, h } from '@deepseek-ai/cordis-plugin-im-core'
 
-import TelegramBot from '../src/index.js'
-import { resolveApiCredentialsForScript } from '../src/credentials.js'
+import TelegramBot from '../lib/index.js'
+import { resolveApiCredentialsForScript } from '../lib/credentials.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const DEFAULT_CHAT = '-1001234567890'
 
 /** Read `KEY=VALUE` lines without printing the values. */
 async function readDotenv(path) {
-  const values = {}
+  const values: Record<string, string> = {}
   const text = await readFile(path, 'utf8').catch(() => '')
   for (const line of text.split('\n')) {
     const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s*$/.exec(line)
@@ -62,7 +62,7 @@ const chatFlag = args.indexOf('--chat')
 const chatId = chatFlag >= 0 ? String(args[chatFlag + 1]) : DEFAULT_CHAT
 const keep = args.includes('--keep')
 
-const dotenv = process.env.DSH_TG_ENV_FILE === undefined
+const dotenv: Record<string, string> = process.env.DSH_TG_ENV_FILE === undefined
   ? {}
   : await readDotenv(process.env.DSH_TG_ENV_FILE)
 const resolvedApi = process.env.DSH_TG_ENV_FILE === undefined

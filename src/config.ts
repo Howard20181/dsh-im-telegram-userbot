@@ -37,4 +37,7 @@ export const Config = z.object({
   debug: z.boolean().default(false),
 })
 
+/** Validated row configuration, with every schema default applied. */
+export type RowConfig = ReturnType<typeof Config>
+
 export default Config

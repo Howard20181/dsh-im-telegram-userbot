@@ -2,6 +2,13 @@ node_modules/
 __pycache__/
 *.pyc
 
+# tsc 产物；客户端 bundle 是手写的，单独入库
+lib/**/*.js
+lib/**/*.js.map
+lib/**/*.d.ts
+lib/**/*.d.ts.map
+!lib/client.js
+
 # 会话文件与 api_hash 等价于账号凭据，绝不入库
 *.session
 *.session-journal
@@ -20,4 +27,3 @@ state/accounts/
 # 抓取的真实群媒体与临时探针，绝不入库
 .spike/
 .git-commit-msg.txt
-
