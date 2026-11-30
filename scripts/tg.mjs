@@ -33,6 +33,7 @@ import { fileURLToPath } from 'node:url'
 
 import { GramjsTransport } from '../src/transport/gramjs.js'
 import { resolveApiCredentialsForScript } from '../src/credentials.js'
+import { resolveSessionForScript } from '../src/sessions.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
@@ -111,6 +112,8 @@ const config = {
   apiId: process.env.DSH_TG_API_ID === undefined ? resolved.apiId : Number(process.env.DSH_TG_API_ID),
   apiHash: process.env.DSH_TG_API_HASH ?? resolved.apiHash,
   sessionStringFile: process.env.DSH_TG_SESSION_FILE ?? join(ROOT, 'state', 'session.txt'),
+  // The credential store is the source of truth; the file is the fallback inside the resolver.
+  sessionValue: resolveSessionForScript({ projectDir: ROOT }).session,
   projectDir: ROOT,
   eventBuffer: 10,
 }

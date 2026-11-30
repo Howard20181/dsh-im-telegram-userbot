@@ -31,7 +31,7 @@ test('a connected account reports who it is and the active session file', () => 
   assert.equal(display.phase, 'connected')
   assert.match(display.status.zh, /Alice/)
   assert.deepEqual(display.buttons.map(button => button.command.operation), ['switch:work', 'check'])
-  assert.deepEqual(display.notes.map(note => note.text.zh), ['@alice', '会话文件：main'])
+  assert.deepEqual(display.notes.map(note => note.text.zh), ['@alice', '当前账号：main'])
 })
 
 test('a connected account can still sign in another one', () => {
@@ -80,5 +80,5 @@ test('an error is reported as the section failure', () => {
 
 test('an empty catalog explains how to prepare one', () => {
   const display = present({ account: account(null) })
-  assert.match(display.notes.at(-1).text.zh, /state\/accounts\//)
+  assert.match(display.notes.at(-1).text.zh, /凭据里还没有账号/)
 })

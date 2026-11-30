@@ -18,6 +18,7 @@ import { Adapter, PlatformError } from '@deepseek-ai/cordis-plugin-im-core'
 
 import { Config } from './config.js'
 import { resolveApiCredentials } from './credentials.js'
+import { SessionStore } from './sessions.js'
 import { inboundMessage, messageIdOf, splitMessageId } from './decode.js'
 import { createTextMode } from './mode.js'
 import { registerAccount } from './account.js'
@@ -36,6 +37,9 @@ const PACKAGE_DIR = join(dirname(fileURLToPath(import.meta.url)), '..')
 /** Upload tokens stay valid in the transport for an hour; the core caches one for this long. */
 const UPLOAD_CACHE_MS = 5 * 60_000
 
+/** Credential references whose change requires a new connection. */
+const WATCHED_REFS = new Set(['TG_API_ID', 'TG_API_HASH', 'TG_SESSIONS', 'TG_ACTIVE_ACCOUNT'])
+
 /**
  * Resolve the application credentials for this row.
  *
@@ -47,8 +51,15 @@ const UPLOAD_CACHE_MS = 5 * 60_000
  * @param {object} config - validated row configuration.
  * @returns {Promise<{apiId?: number, apiHash?: string, source: string}>} the resolved credentials.
  */
-function credentialResolver(ctx, config) {
-  return () => resolveApiCredentials(ctx, config)
+function credentialResolver(ctx, config, logger) {
+  const store = new SessionStore(ctx, config, logger)
+  return async () => {
+    const api = await resolveApiCredentials(ctx, config)
+    // The session rides along: the transport prefers a resolved session over the file, so a
+    // switch in the credential store reaches the next connection with no file involved.
+    const active = await store.active().catch(() => null)
+    return { ...api, session: active?.session ?? '', account: active?.name ?? '' }
+  }
 }
 
 /**
@@ -88,7 +99,7 @@ export class TelegramBot extends Adapter {
     super(ctx, resolved, { id: `telegram:${resolved.account}`, platform: 'telegram' })
     // One file the operator can tail: a protocol failure has no other trace in a profile.
     this.logger = new FileLogger(resolved.logFile, ctx.logger)
-    this.transport = createTransport({ ...resolved, resolveCredentials: credentialResolver(ctx, resolved) }, { ...ctx, logger: this.logger })
+    this.transport = createTransport({ ...resolved, resolveCredentials: credentialResolver(ctx, resolved, this.logger) }, { ...ctx, logger: this.logger })
     // `Adapter.modes` is a table keyed by mode id, not one mode: core resolves an id per publication.
     this._modes = { text: createTextMode() }
     // `satori:telegram/<selfId>/media?chat=…&message=…`: the only source the IM host accepts
@@ -146,7 +157,9 @@ export class TelegramBot extends Adapter {
     // The credential pair is resolved per connection, so a change saved on the Plugins page only
     // takes effect once something reconnects; watching the store makes saving itself the trigger.
     this.ctx.on('credentials/reference-updated', ref => {
-      if (ref !== 'TG_API_ID' && ref !== 'TG_API_HASH') return
+      // Application credentials and account sessions both decide what the next connection is, so
+      // saving either one reconnects instead of waiting for a restart.
+      if (!WATCHED_REFS.has(ref)) return
       if (this._abort.signal.aborted) return
       void this.transport.reconnect?.().catch(error => {
         this.logger.warn(`[telegram] 凭据更新后重连失败：${error?.message ?? error}`)

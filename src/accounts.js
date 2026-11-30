@@ -1,120 +1,107 @@
 /**
- * The account catalog behind the Plugins page card.
+ * The account catalog behind the Plugins page card, backed by the credential store.
  *
- * One file per Telegram account lives under `state/accounts/`; `state/session.txt` is the one
- * the adapter currently runs as. Switching is a file copy, which the gramjs transport notices
- * and reconnects with — so the card can offer one button per prepared account and no terminal
- * is involved.
+ * Sessions live in `TG_SESSIONS` / `TG_ACTIVE_ACCOUNT` (see `./sessions.js`), so "switching" is a
+ * credential write rather than a file copy, and every account is a secret the harness already
+ * manages. This class keeps the shape the card was built against — list, switch, watch — so the
+ * presentation layer did not have to change with the storage.
  *
  * @module dsh-im-telegram-userbot/accounts
  */
 
-import { copyFile, mkdir, readdir, readFile, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { SessionStore } from './sessions.js'
 
-/** Shortest plausible StringSession; shorter files are scratch files, not accounts. */
-const MIN_SESSION_LENGTH = 100
-
-/** Read a session file, or '' when it is missing. */
-async function readSession(path) {
-  try {
-    return (await readFile(path, 'utf8')).trim()
-  } catch {
-    return ''
-  }
-}
-
-/** One prepared account. */
+/** One prepared account, as the card lists it. */
 export class AccountCatalog {
   /**
+   * @param {object} ctx - plugin context, which provides the credential service.
    * @param {object} config - resolved adapter configuration.
-   * @param {object} logger - logger with `warn`.
+   * @param {object} logger - logger with `info` / `warn`.
    */
-  constructor(config, logger) {
-    this.dir = join(config.projectDir, 'state', 'accounts')
-    this.active = config.sessionStringFile
+  constructor(ctx, config, logger) {
+    this.store = new SessionStore(ctx, config, logger)
+    this.ctx = ctx
     this.logger = logger
+    /** Label to session, so the card can tell which entry the transport is running as. */
+    this.sessions = {}
   }
 
   /**
-   * Every prepared account, with the one whose content matches the active session marked.
+   * Every stored account, with the one currently in effect marked.
    *
-   * @returns {Promise<Array<{ name: string, path: string, active: boolean }>>}
+   * @returns {Promise<Array<{ name: string, active: boolean }>>} the accounts.
    */
   async list() {
-    await mkdir(this.dir, { recursive: true })
-    const files = (await readdir(this.dir)).filter(name => name.endsWith('.txt')).sort()
-    const current = await readSession(this.active)
-    const accounts = []
-    for (const file of files) {
-      const path = join(this.dir, file)
-      const content = await readSession(path)
-      // A stray empty or half-written file must not become a switch target.
-      if (content.length < MIN_SESSION_LENGTH) continue
-      accounts.push({ name: file.replace(/\.txt$/, ''), path, active: current !== '' && content === current })
+    // First read migrates whatever the old file layout still holds, so an upgrade needs no
+    // separate step; later reads cost nothing extra.
+    if (!this.imported) {
+      this.imported = true
+      await this.store.importLegacy().catch(error => {
+        this.logger.warn(`[telegram] 旧会话文件导入失败：${error?.message ?? error}`)
+      })
     }
-    return accounts
+    const accounts = await this.store.list()
+    const active = await this.store.active()
+    if (active !== null) {
+      this.sessions = { ...this.sessions, [active.name]: active.session }
+    }
+    return accounts.map(account => ({ ...account, active: active !== null && account.name === active.name }))
   }
 
   /**
-   * Point the active session at one prepared account.
+   * Make one stored account active.
    *
-   * @param {string} name - account name, without `.txt`.
-   * @returns {Promise<{ name: string, path: string }>} the account now in effect.
-   * @throws {Error} when the account does not exist or its session is empty.
+   * @param {string} name - account label.
+   * @returns {Promise<{ name: string }>} the account now in effect.
+   * @throws {Error} when the label is unknown.
    */
   async switchTo(name) {
-    const path = join(this.dir, `${name}.txt`)
-    const content = await readSession(path)
-    if (content.length < MIN_SESSION_LENGTH) throw new Error(`账号 ${name} 没有可用的会话文件（${path}）`)
-    await mkdir(join(this.active, '..'), { recursive: true })
-    await copyFile(path, this.active)
-    this.logger.info(`[telegram] 已切换到账号 ${name}`)
-    return { name, path }
+    return this.store.switchTo(name)
   }
 
   /**
-   * Watch the catalog so the card can offer a button per account.
+   * The session string of the active account.
    *
-   * @param {() => void} onChange - called after a burst of directory changes.
+   * @returns {Promise<{ name: string, session: string } | null>} the active account, or null.
+   */
+  async active() {
+    return this.store.active()
+  }
+
+  /**
+   * Merge legacy session files into the credential store.
+   *
+   * @returns {Promise<{ imported: string[], alreadyStored: number }>} what the merge did.
+   */
+  async importLegacy() {
+    return this.store.importLegacy()
+  }
+
+  /**
+   * Watch the catalog so the card can react when another surface adds or switches an account.
+   *
+   * The credential seam publishes reference updates; the card refreshes on any of ours.
+   *
+   * @param {() => void} onChange - called after a burst of updates.
    * @returns {() => void} stops watching.
    */
   watch(onChange) {
-    let closed = false
     let timer = null
     const schedule = () => {
-      if (closed) return
       clearTimeout(timer)
-      timer = setTimeout(() => { onChange() }, 600)
+      timer = setTimeout(() => { onChange() }, 300)
     }
-    // `fs.watch` on a directory is not available on every filesystem; the card still works,
-    // it just updates on the next refresh.
-    let watcher = null
-    void (async () => {
-      try {
-        await mkdir(this.dir, { recursive: true })
-        const { watch } = await import('node:fs')
-        watcher = watch(this.dir, schedule)
-        watcher.on('error', () => { /* reported once by the failed refresh */ })
-      } catch (error) {
-        this.logger.warn(`[telegram] 无法监听账号目录：${error?.message ?? error}`)
-      }
-    })()
+    const off = this.ctx.on('credentials/reference-updated', ref => {
+      if (ref === 'TG_SESSIONS' || ref === 'TG_ACTIVE_ACCOUNT') schedule()
+    })
     return () => {
-      closed = true
       clearTimeout(timer)
-      watcher?.close()
+      if (typeof off === 'function') off()
     }
   }
 
-  /** Whether any prepared account exists at all. */
+  /** Whether any stored account exists at all. */
   async any() {
-    try {
-      const stats = await stat(this.dir)
-      if (!stats.isDirectory()) return false
-      return (await this.list()).length > 0
-    } catch {
-      return false
-    }
+    return (await this.store.list()).length > 0
   }
 }

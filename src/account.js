@@ -6,9 +6,9 @@
  * waiting for. `ctx.connectorAccounts` is that registry and needs no browser code from us.
  *
  * The buttons are: `检查` (re-read the session), `登录新账号` (opens a loopback page that signs
- * a new account in), and one `切换到 <名字>` per prepared account in `state/accounts/`.
- * Switching copies the chosen session over the active file; the transport notices and
- * reconnects, so the card is the whole account UI.
+ * a new account in), and one `切换到 <名字>` per account stored in the DSH credential store.
+ * Switching writes `TG_ACTIVE_ACCOUNT`; the transport notices and reconnects, so the card is the
+ * whole account UI.
  *
  * @module dsh-im-telegram-userbot/account
  */
@@ -23,7 +23,7 @@ const text = (zh, en) => ({ zh, en })
 
 const COPY = {
   title: text('Telegram 用户会话', 'Telegram user session'),
-  hint: text('使用真人账号（MTProto 用户会话）收发消息；账号列表来自项目的 state/accounts/。', 'Signs in as a person through an MTProto user session; the account list comes from the project state/accounts/.'),
+  hint: text('使用真人账号（MTProto 用户会话）收发消息；账号存在 DSH 凭据里。', 'Signs in as a person through an MTProto user session; accounts live in the DSH credential store.'),
   activation: {
     title: text('连接 Telegram', 'Connect Telegram'),
     body: text('登录一个 Telegram 账号，让这个 Harness 以它的身份收发消息。', 'Sign in a Telegram account so this harness reads and sends as that account.'),
@@ -44,7 +44,7 @@ const switchKind = name => `switch:${name}`
  * @returns {void}
  */
 export function registerAccount(bot) {
-  const catalog = new AccountCatalog(bot.config, bot.logger)
+  const catalog = new AccountCatalog(bot.ctx, bot.config, bot.logger)
   let remount = () => {}
   const source = createSource(bot, catalog, () => remount())
   // The registry is mounted by a UI bundle, which may activate after this adapter: wait for the
@@ -189,7 +189,7 @@ function createSource(bot, catalog, onCatalogChange) {
 
   /** Sign a *new* account in through the loopback page, then add it to the catalog. */
   const signInNewAccount = async id => {
-    loginService ??= new LoginService(bot.config, bot.logger)
+    loginService ??= new LoginService(bot.config, bot.logger, bot.ctx)
     loginServer ??= new LoginServer(loginService, bot.logger)
     const url = await loginServer.start()
     publish({ operation: { id, kind: 'login', phase: 'connecting', cancellable: true, authorizationUrl: url }, error: '' })
@@ -333,9 +333,9 @@ export function present(view) {
   }
   const active = (account.accounts ?? []).find(candidate => candidate.active)
   if (active !== undefined) {
-    notes.push({ text: text(`会话文件：${active.name}`, `Session: ${active.name}`) })
+    notes.push({ text: text(`当前账号：${active.name}`, `Account: ${active.name}`) })
   } else if ((account.accounts ?? []).length === 0) {
-    notes.push({ text: text('state/accounts/ 里还没有准备好的账号：node scripts/login.mjs --to state/accounts/<名字>.txt', 'No prepared account yet: node scripts/login.mjs --to state/accounts/<name>.txt') })
+    notes.push({ text: text('DSH 凭据里还没有账号：点「登录新账号」扫码登录，会话会存进凭据存储', 'No account in the DSH credential store yet: use Sign in another account') })
   }
   const failure = account.error !== '' ? { text: text(account.error, account.error) } : undefined
   return {

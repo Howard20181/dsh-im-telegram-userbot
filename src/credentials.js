@@ -95,6 +95,16 @@ async function resolveRef(ctx, ref) {
 }
 
 /**
+ * Whether a context can reach the harness credential service.
+ *
+ * @param {object} ctx - plugin context.
+ * @returns {boolean} true when `ctx.get('credentials')` answers with a service.
+ */
+export function isCredentialService(ctx) {
+  return typeof ctx?.get === 'function' && ctx.get('credentials') !== undefined
+}
+
+/**
  * Resolve the application credentials for a connection attempt.
  *
  * Called before every connect, so a value saved on the Plugins page reaches the next attempt
