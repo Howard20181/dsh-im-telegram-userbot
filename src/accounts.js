@@ -9,7 +9,12 @@
  * @module dsh-im-telegram-userbot/accounts
  */
 
+import { resolveApiCredentials } from './credentials.js'
+import { verifySessions } from './session-check.js'
 import { SessionStore } from './sessions.js'
+
+/** Sessions are re-verified at most this often: each account costs one connection. */
+const VERIFY_INTERVAL_MS = 10 * 60_000
 
 /** One prepared account, as the card lists it. */
 export class AccountCatalog {
@@ -24,6 +29,41 @@ export class AccountCatalog {
     this.logger = logger
     /** Label to session, so the card can tell which entry the transport is running as. */
     this.sessions = {}
+    /** When the last health check ran; each check costs one connection per account. */
+    this.checkedAt = 0
+  }
+
+  /**
+   * Verify the stored sessions at most once per interval.
+   *
+   * A session that Telegram refuses is removed, and a label the operator never chose is replaced
+   * by the account's own name. Runs behind a cache because each account costs one connection.
+   *
+   * @returns {Promise<void>} resolves once the catalog is up to date or the check was skipped.
+   */
+  async #verifyIfStale() {
+    const now = Date.now()
+    if (now - this.checkedAt < VERIFY_INTERVAL_MS) return
+    this.checkedAt = now
+    const api = await resolveApiCredentials(this.ctx, this.config).catch(() => ({ apiId: undefined, apiHash: undefined }))
+    if (!Number.isFinite(api.apiId) || typeof api.apiHash !== 'string') return
+    const current = await this.store.raw()
+    if (Object.keys(current.sessions).length === 0) return
+    const verdict = await verifySessions({
+      apiId: api.apiId,
+      apiHash: api.apiHash,
+      sessions: current.sessions,
+      active: current.active,
+      logger: this.logger,
+    }).catch(error => {
+      this.logger.warn(`[telegram] 账号校验失败（保留全部）：${error?.message ?? error}`)
+      return null
+    })
+    if (verdict === null) return
+    if (verdict.removed.length === 0 && verdict.renamed.length === 0) return
+    await this.store.replace({ sessions: verdict.sessions, active: verdict.active }).catch(error => {
+      this.logger.warn(`[telegram] 写回账号列表失败：${error?.message ?? error}`)
+    })
   }
 
   /**
@@ -40,6 +80,7 @@ export class AccountCatalog {
         this.logger.warn(`[telegram] 旧会话文件导入失败：${error?.message ?? error}`)
       })
     }
+    await this.#verifyIfStale()
     const accounts = await this.store.list()
     const active = await this.store.active()
     if (active !== null) {
