@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { isDeadSession, labelFor, uniqueLabel } from '../src/session-check.js'
+import { isDeadSession, labelFor, uniqueLabel } from '../src/session-check.ts'
 
 test('a label prefers the account name, then its username, then its id', () => {
   assert.equal(labelFor({ firstName: 'Howard', lastName: 'Wu', username: 'HowardWoo' }), 'Howard Wu')

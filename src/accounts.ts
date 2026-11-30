@@ -9,9 +9,9 @@
  * @module dsh-im-telegram-userbot/accounts
  */
 
-import { resolveApiCredentials } from './credentials.js'
-import { verifySessions } from './session-check.js'
-import { SessionStore } from './sessions.js'
+import { resolveApiCredentials } from './credentials.ts'
+import { verifySessions } from './session-check.ts'
+import { SessionStore } from './sessions.ts'
 
 /** Sessions are re-verified at most this often: each account costs one connection. */
 const VERIFY_INTERVAL_MS = 10 * 60_000

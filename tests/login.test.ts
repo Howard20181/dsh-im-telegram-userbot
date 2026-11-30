@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { LoginServer } from '../src/login-server.js'
-import { LoginService } from '../src/login-service.js'
+import { LoginServer } from '../src/login-server.ts'
+import { LoginService } from '../src/login-service.ts'
 
 const logger = { info: () => {}, warn: () => {}, error: () => {} }
 

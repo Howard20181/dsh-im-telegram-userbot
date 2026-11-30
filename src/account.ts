@@ -13,10 +13,10 @@
  * @module dsh-im-telegram-userbot/account
  */
 
-import { AccountCatalog } from './accounts.js'
-import { describeApiCredentials } from './credentials.js'
-import { LoginService } from './login-service.js'
-import { LoginServer } from './login-server.js'
+import { AccountCatalog } from './accounts.ts'
+import { describeApiCredentials } from './credentials.ts'
+import { LoginService } from './login-service.ts'
+import { LoginServer } from './login-server.ts'
 
 /** Localized text: the page renders every shipped language. */
 const text = (zh, en) => ({ zh, en })

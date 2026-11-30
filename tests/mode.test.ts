@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { createTextMode } from '../src/mode.js'
+import { createTextMode } from '../src/mode.ts'
 
 const mode = createTextMode()
 const pair = (html, text) => ({ html, text })

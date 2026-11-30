@@ -16,20 +16,20 @@ import { fileURLToPath } from 'node:url'
 
 import { Adapter, PlatformError } from '@deepseek-ai/cordis-plugin-im-core'
 
-import { Config } from './config.js'
-import { resolveApiCredentials } from './credentials.js'
-import { SessionStore } from './sessions.js'
-import { inboundMessage, messageIdOf, splitMessageId } from './decode.js'
-import { createTextMode } from './mode.js'
-import { registerAccount } from './account.js'
-import { TransportError, createTransport } from './transport/index.js'
-import { FileLogger } from './log.js'
+import { Config } from './config.ts'
+import { resolveApiCredentials } from './credentials.ts'
+import { SessionStore } from './sessions.ts'
+import { inboundMessage, messageIdOf, splitMessageId } from './decode.ts'
+import { createTextMode } from './mode.ts'
+import { registerAccount } from './account.ts'
+import { TransportError, createTransport } from './transport/index.ts'
+import { FileLogger } from './log.ts'
 
-export { Config } from './config.js'
-export { createTextMode } from './mode.js'
-export { present, registerAccount } from './account.js'
-export { GramjsTransport, TransportError, createTransport } from './transport/index.js'
-export { chatRef, contentOf, inboundMessage, messageIdOf, splitMessageId } from './decode.js'
+export { Config } from './config.ts'
+export { createTextMode } from './mode.ts'
+export { present, registerAccount } from './account.ts'
+export { GramjsTransport, TransportError, createTransport } from './transport/index.ts'
+export { chatRef, contentOf, inboundMessage, messageIdOf, splitMessageId } from './decode.ts'
 
 /** Package root, which holds `state/` and `logs/`; the row config may override it. */
 const PACKAGE_DIR = join(dirname(fileURLToPath(import.meta.url)), '..')

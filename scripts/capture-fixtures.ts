@@ -16,8 +16,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { GramjsTransport } from '../src/transport/gramjs.js'
-import { resolveApiCredentialsForScript } from '../src/credentials.js'
+import { GramjsTransport } from '../src/transport/gramjs.ts'
+import { resolveApiCredentialsForScript } from '../src/credentials.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
