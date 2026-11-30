@@ -8,7 +8,8 @@
  *
  * @module dsh-im-telegram-userbot/remote
  */
-import { Context, Service } from '@deepseek-ai/cordis';
+import type { Context } from '@deepseek-ai/cordis';
+import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 /** One account as the picker shows it. */
 export interface AccountSummary {
     /** Label the credential document stores the session under. */
@@ -17,7 +18,7 @@ export interface AccountSummary {
     readonly active: boolean;
 }
 /** The remote the row page calls. */
-export declare class TelegramAccountsRemote extends Service {
+export declare class TelegramAccountsRemote extends TypertRemoteService {
     /** What the plugin needs to read and write the session catalog. */
     private config;
     /**
