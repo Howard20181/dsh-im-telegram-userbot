@@ -1,19 +1,13 @@
-# This bundle adds the Telegram userbot adapter to a profile that already mounts
-# `@deepseek-ai/dsh-im` (the IM bundle). It inserts one disabled row: the authorized
-# session, the api credentials and the project directory belong to the operator, so the
-# row is enabled from the profile's own cordis.patch.yml after filling them in:
-#
-#   - id: im-telegram
-#     name: 'dsh-im-telegram-userbot'
-#     disabled: false
-#     config:
-#       account: default
-#       sessionStringFile: state\session.txt
-#       projectDir: <仓库>
-#       secretsFile: state\telegram.env
 - insert:
     - id: im-telegram
       name: 'dsh-im-telegram-userbot'
+      disabled: true
+      config:
+        account: default
+    # The row page calls this remote to list the stored accounts and switch between them; it
+    # shares the adapter's configuration so both read the same credential references.
+    - id: im-telegram-remote
+      name: 'dsh-im-telegram-userbot/remote'
       disabled: true
       config:
         account: default
