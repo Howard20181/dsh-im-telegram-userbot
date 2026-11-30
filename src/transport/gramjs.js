@@ -247,17 +247,24 @@ export class GramjsTransport {
       this.ctx.logger.warn(`[telegram] ${this.error}`)
       return this.status()
     }
+    // A resolver may carry the session itself (the plugin reads it from the credential store);
+    // without one, the configured file is still the source, which is how the scripts use this
+    // transport directly.
+    let stored = typeof this.credentials?.session === 'string'
+      ? this.credentials.session.trim()
+      : (typeof this.config.sessionValue === 'string' ? this.config.sessionValue.trim() : '')
     const path = this.config.sessionStringFile
-    let stored = ''
-    try {
-      stored = (await readFile(path, 'utf8')).trim()
-    } catch {
-      this.error = `未找到会话文件 ${path}：先运行 scripts/login.mjs 或 scripts/import-session.mjs`
-      this.ctx.logger.warn(`[telegram] ${this.error}`)
-      return this.status()
+    if (stored === '') {
+      try {
+        stored = (await readFile(path, 'utf8')).trim()
+      } catch {
+        this.error = `凭据里没有会话，也没有找到 ${path}：在插件页登录一个账号，或运行 scripts/login.mjs`
+        this.ctx.logger.warn(`[telegram] ${this.error}`)
+        return this.status()
+      }
     }
     if (stored === '') {
-      this.error = '会话文件为空'
+      this.error = '会话为空'
       return this.status()
     }
     this.client = new TelegramClient(new StringSession(stored), apiId, apiHash, {

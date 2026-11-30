@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -46,6 +46,31 @@ async function until(check, timeoutMs = 3000) {
   throw new Error('condition never held')
 }
 
+/** Stand-in for the harness credential store; sessions land here instead of on disk. */
+class FakeCredentials extends Service {
+  store = {}
+
+  constructor(ctx) {
+    super(ctx, 'credentials')
+  }
+
+  async resolve(ref) {
+    return this.store[ref] === undefined ? undefined : { value: this.store[ref], source: 'file' }
+  }
+
+  async describe(ref) {
+    return { configured: this.store[ref] !== undefined, writable: true }
+  }
+
+  async set(ref, value) {
+    this.store[ref] = value
+  }
+
+  async unset(ref) {
+    delete this.store[ref]
+  }
+}
+
 /**
  * Mount the card for one fake bot.
  *
@@ -53,6 +78,7 @@ async function until(check, timeoutMs = 3000) {
  */
 async function mountCard(project, transport) {
   const ctx = new Context()
+  await ctx.plugin(FakeCredentials)
   const bot = {
     ctx,
     config: { projectDir: project.dir, sessionStringFile: project.sessionStringFile },
@@ -67,6 +93,7 @@ async function mountCard(project, transport) {
   await until(() => registry.registrations.length === 1)
   return {
     registration: registry.registrations[0],
+    credentials: ctx.get('credentials'),
     dispose: async () => { await ctx.fiber.dispose() },
   }
 }
@@ -122,7 +149,9 @@ test('switching copies the chosen session over the active file', async () => {
     identity = { id: 2, name: 'Work', username: 'work' }
     card.registration.source.start('switch:work')
     await until(() => card.registration.source.snapshot().result?.outcome === 'succeeded', 8000)
-    assert.equal((await readFile(project.sessionStringFile, 'utf8')).trim(), WORK)
+    // Switching writes which account is active; the session itself never leaves the store.
+    assert.equal(card.credentials.store.TG_ACTIVE_ACCOUNT, 'work')
+    await until(async () => card.registration.source.accounts().every(account => account.name !== 'work' || account.active))
     assert.match(present(card.registration.source.snapshot()).status.zh, /Work/)
   } finally {
     await card.dispose()
@@ -155,7 +184,7 @@ test('an empty catalog says how to prepare one', async () => {
     await until(() => Array.isArray(card.registration.source.snapshot().account.accounts))
     const display = present(card.registration.source.snapshot())
     assert.equal(display.phase, 'disconnected')
-    assert.match(display.notes.at(-1).text.zh, /state\/accounts\//)
+    assert.match(display.notes.at(-1).text.zh, /凭据里还没有账号/)
   } finally {
     await card.dispose()
   }

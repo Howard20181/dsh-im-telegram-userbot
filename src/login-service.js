@@ -16,6 +16,9 @@ import { TelegramClient, Api } from 'telegram'
 import { computeCheck } from 'telegram/Password.js'
 import { StringSession } from 'telegram/sessions/index.js'
 
+import { isCredentialService } from './credentials.js'
+import { SessionStore } from './sessions.js'
+
 /** How long one QR round waits before asking for the next token. */
 const QR_POLL_MS = 5000
 /** Wrong two-step passwords allowed before the attempt is abandoned. */
@@ -27,9 +30,10 @@ export class LoginService {
    * @param {object} config - resolved adapter configuration (`apiId`, `apiHash`, `projectDir`).
    * @param {object} logger - logger with `info` / `warn`.
    */
-  constructor(config, logger) {
+  constructor(config, logger, ctx = null) {
     this.config = config
     this.logger = logger
+    this.ctx = ctx
     this.state = 'idle'
     this.phone = ''
     this.error = ''
@@ -362,7 +366,14 @@ export class LoginService {
 
   /** Write the session string of the freshly authorized account. */
   async #save(session) {
-    const name = this.me?.username ? sanitize(this.me.username) : `account-${String(this.me?.id ?? Date.now())}`
+    const name = sanitize(this.me?.username ?? '') || `account-${String(this.me?.id ?? Date.now())}`
+    // A session is a bearer credential: it goes to the harness store, and only a profile without
+    // that service falls back to the old file, which the catalog imports on its next read.
+    if (isCredentialService(this.ctx)) {
+      const store = new SessionStore(this.ctx, this.config, this.logger)
+      await store.add(name, session, { makeActive: true })
+      return `凭据存储：${name}`
+    }
     const dir = join(this.config.projectDir, 'state', 'accounts')
     await mkdir(dir, { recursive: true })
     const path = join(dir, `${name}.txt`)
