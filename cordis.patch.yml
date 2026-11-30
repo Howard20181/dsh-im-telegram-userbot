@@ -4,10 +4,3 @@
       disabled: true
       config:
         account: default
-    # The row page calls this remote to list the stored accounts and switch between them; it
-    # shares the adapter's configuration so both read the same credential references.
-    - id: im-telegram-remote
-      name: 'dsh-im-telegram-userbot/remote'
-      disabled: true
-      config:
-        account: default
