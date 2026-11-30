@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 
-import { inboundMessage } from '../src/decode.js'
+import { inboundMessage } from '../lib/decode.js'
 
 const bot = { mediaUrl: ({ chatId, messageId }) => `satori:telegram/42/media?chat=${chatId}&message=${messageId}` }
 const env = { selfId: '42', selfUsername: 'alice', bot }

@@ -9,23 +9,50 @@
  * @module dsh-im-telegram-userbot/login-server
  */
 
-import { createServer } from 'node:http'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { randomBytes } from 'node:crypto'
 
 import qrcode from 'qrcode-generator'
 
-import { LOGIN_PAGE } from './login-page.js'
+import { LOGIN_PAGE } from './login-page.ts'
+import type { LoginService } from './login-service.ts'
+import type { LeveledLogger } from './log.ts'
 
 /** Largest JSON body accepted by one request. */
 const MAX_BODY = 1 << 20
 
+/** Body fields the page posts; a key is absent when the form sent nothing. */
+interface LoginRequestBody {
+  /** Phone number in international form, e.g. `+8613800000000`. */
+  phone?: string
+  /** The login code Telegram sent. */
+  code?: string
+  /** Two-step password. */
+  password?: string
+}
+
 /** One short-lived login server. */
 export class LoginServer {
+  /** The login state machine this server drives. */
+  readonly login: LoginService
+
+  /** Logger with `info`. */
+  readonly logger: LeveledLogger
+
+  /** The listening server; null before `start()` and after `stop()`. */
+  server: Server | null
+
+  /** Per-server bearer token; every route requires it. */
+  readonly token: string
+
+  /** Authorization URL; null while nothing listens. */
+  url: string | null
+
   /**
-   * @param {import('./login-service.js').LoginService} login - the login state machine.
-   * @param {object} logger - logger with `warn`.
+   * @param login - the login state machine.
+   * @param logger - logger with `warn`.
    */
-  constructor(login, logger) {
+  constructor(login: LoginService, logger: LeveledLogger) {
     this.login = login
     this.logger = logger
     this.server = null
@@ -36,14 +63,14 @@ export class LoginServer {
   /**
    * Start listening on a free loopback port.
    *
-   * @returns {Promise<string>} the authorization URL the card offers.
+   * @returns the authorization URL the card offers.
    */
-  async start() {
-    if (this.server !== null) return this.url
+  async start(): Promise<string> {
+    if (this.server !== null) return this.url!
     const server = createServer((request, response) => {
       void this.#handle(request, response)
     })
-    await new Promise((resolve, reject) => {
+    await new Promise<void>((resolve, reject) => {
       server.once('error', reject)
       server.listen(0, '127.0.0.1', () => {
         server.off('error', reject)
@@ -59,15 +86,15 @@ export class LoginServer {
   }
 
   /** Stop listening; the URL stops working at once. */
-  async stop() {
+  async stop(): Promise<void> {
     const server = this.server
     this.server = null
     this.url = null
-    if (server !== null) await new Promise(resolve => server.close(() => resolve()))
+    if (server !== null) await new Promise<void>(resolve => server.close(() => resolve()))
   }
 
   /** Route one request. */
-  async #handle(request, response) {
+  async #handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const url = new URL(request.url ?? '/', 'http://127.0.0.1')
     const authorized = request.headers.authorization === `Bearer ${this.token}` || url.searchParams.get('token') === this.token
     if (!authorized) return json(response, 401, { message: 'missing or wrong token' })
@@ -81,7 +108,7 @@ export class LoginServer {
         return json(response, 200, this.login.status())
       }
       if (request.method === 'GET' && url.pathname === '/v1/login/qr.svg') {
-        const qr = this.login.status().qr
+        const qr: { url: string } | null | undefined = this.login.status().qr
         if (qr === null || qr === undefined) {
           response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
           response.end('no qr token yet')
@@ -109,7 +136,7 @@ export class LoginServer {
       }
       return json(response, 404, { message: 'not found' })
     } catch (error) {
-      return json(response, 400, { message: error?.message ?? String(error) })
+      return json(response, 400, { message: error instanceof Error ? error.message : String(error) })
     }
   }
 }
@@ -117,10 +144,10 @@ export class LoginServer {
 /**
  * Render a login URL as a scannable QR code.
  *
- * @param {string} text - the `tg://login?token=…` URL.
- * @returns {string} an SVG document.
+ * @param text - the `tg://login?token=…` URL.
+ * @returns an SVG document.
  */
-function renderQr(text) {
+function renderQr(text: string): string {
   const qr = qrcode(0, 'M')
   qr.addData(text)
   qr.make()
@@ -128,22 +155,27 @@ function renderQr(text) {
 }
 
 /** Write one JSON answer. */
-function json(response, status, body) {
+function json(response: ServerResponse, status: number, body: unknown): void {
   const text = JSON.stringify(body)
   response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
   response.end(text)
 }
 
 /** Read a JSON object body, bounded. */
-async function readJson(request) {
+async function readJson(request: IncomingMessage): Promise<LoginRequestBody> {
   let size = 0
-  const chunks = []
+  const chunks: Buffer[] = []
   for await (const chunk of request) {
     size += chunk.length
     if (size > MAX_BODY) throw new Error('请求体过大')
     chunks.push(chunk)
   }
   if (chunks.length === 0) return {}
-  const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-  return parsed !== null && typeof parsed === 'object' ? parsed : {}
+  const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  if (parsed === null || typeof parsed !== 'object') return {}
+  const body: LoginRequestBody = {}
+  if ('phone' in parsed && typeof parsed.phone === 'string') body.phone = parsed.phone
+  if ('code' in parsed && typeof parsed.code === 'string') body.code = parsed.code
+  if ('password' in parsed && typeof parsed.password === 'string') body.password = parsed.password
+  return body
 }

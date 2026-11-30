@@ -11,7 +11,7 @@ import {
   parseCredentialRefs,
   resolveApiCredentials,
   storeApiCredentials,
-} from '../src/credentials.js'
+} from '../lib/credentials.js'
 
 /** A credential service that keeps values in memory, shaped like the real one. */
 function provider(initial = {}) {

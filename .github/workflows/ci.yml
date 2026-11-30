@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ['22.x', '24.x']
+        node: ['24.x']
     steps:
       - uses: actions/checkout@v4
 
@@ -29,6 +29,9 @@ jobs:
 
       - name: Test
         run: npm test
+
+      - name: Typecheck tests and scripts against the build
+        run: npm run typecheck
 
       # The browser half is hand-written against the client module contract, so nothing in the
       # build would notice if it stopped parsing.

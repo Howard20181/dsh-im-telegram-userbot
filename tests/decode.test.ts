@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import { toText } from '@deepseek-ai/cordis-plugin-im-core'
 
-import { chatRef, contentOf, inboundMessage, messageIdOf, splitMessageId } from '../src/decode.js'
+import { chatRef, contentOf, inboundMessage, messageIdOf, splitMessageId } from '../lib/decode.js'
 
 /** The bot surface decode needs: the internal media URL of one message. */
 const bot = { mediaUrl: ({ chatId, messageId }) => `satori:telegram/42/media?chat=${chatId}&message=${messageId}` }
@@ -116,7 +116,7 @@ test('an empty message still has content', () => {
 })
 
 test('chat refs and ids round-trip', () => {
-  assert.deepEqual(chatRef({ chat: { id: -5, kind: 'group', title: 'G' } }), { id: '-5', type: 'group', name: 'G' })
+  assert.deepEqual(chatRef({ id: 12, chat: { id: -5, kind: 'group', title: 'G' } }), { id: '-5', type: 'group', name: 'G' })
   assert.equal(messageIdOf('-5', 12), '-5:12')
   assert.deepEqual(splitMessageId('-5:12'), { chatId: '-5', messageId: '12' })
   assert.deepEqual(splitMessageId('12'), { chatId: null, messageId: '12' })

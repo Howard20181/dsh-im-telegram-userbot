@@ -30,19 +30,23 @@ Telegram ──MTProto──▶ gramjs（DSH 宿主进程内）──▶ Cordis 
 
 | 路径 | 作用 |
 |---|---|
-| `src/index.js` | Cordis 插件：`TelegramBot`、内部 `/media` 路由、生命周期、`classify` |
-| `src/mode.js` | `text` mode：元素 → `{html, text}` 对，分片，`check` |
-| `src/decode.js` | 平台消息 JSON → `InboundMessage`（命名空间化 id、实体、媒体、提及、引用） |
-| `src/transport/gramjs.js` | 进程内 MTProto：会话、事件流、收发、历史、成员、媒体 |
-| `src/accounts.js` | `state/accounts/` 的账号目录：列表、当前生效、切换 |
-| `src/login-service.js` | 扫码 / 手机号登录状态机（gramjs） |
-| `src/login-server.js` | 登录期间的一次性 `127.0.0.1` 页面 |
-| `src/log.js` | 落盘日志（profile 里排错用） |
-| `src/config.js` | 行配置 schema（Schemastery） |
-| `scripts/login.mjs` | 进程内登录并写会话字符串 |
-| `scripts/import-session.mjs` | 从现有 Telethon 会话导入（不用重新登录） |
-| `scripts/use-session.mjs` | 命令行切换账号（与卡片等价） |
-| `scripts/tg.mjs` | 读群/频道：未读数、历史、引用、提及、媒体落地 |
+| `src/index.ts` | Cordis 插件：`TelegramBot`、内部 `/media` 路由、生命周期、`classify` |
+| `src/mode.ts` | `text` mode：元素 → `{html, text}` 对，分片，`check` |
+| `src/decode.ts` | 平台消息 JSON → `InboundMessage`（命名空间化 id、实体、媒体、提及、引用） |
+| `src/transport/gramjs.ts` | 进程内 MTProto：会话、事件流、收发、历史、成员、媒体 |
+| `src/sessions.ts` | `TG_SESSIONS` / `TG_ACTIVE_ACCOUNT` 两个凭据里的账号目录：列表、当前生效、切换 |
+| `src/accounts.ts` | 插件页卡片背后的账号目录：缓存校验、导入旧文件、监听凭据变更 |
+| `src/account.ts` | 插件页卡片本身：状态、按钮、操作 |
+| `src/login-service.ts` | 扫码 / 手机号登录状态机（gramjs） |
+| `src/login-server.ts` | 登录期间的一次性 `127.0.0.1` 页面 |
+| `src/log.ts` | 落盘日志（profile 里排错用） |
+| `src/config.ts` | 行配置 schema（Schemastery） |
+| `scripts/login.ts` | 进程内登录并写会话字符串 |
+| `scripts/import-session.ts` | 从现有 Telethon 会话导入（不用重新登录） |
+| `scripts/use-session.ts` | 命令行切换账号（与卡片等价） |
+| `scripts/tg.ts` | 读群/频道：未读数、历史、引用、提及、媒体落地 |
+| `lib/` | `npm run build` 的产物（`tsc` 输出，发布包入口）；`lib/client.js` 是手写的浏览器 bundle |
+| `src/index.js` | 手写的 Host 入口：只把 `lib/index.js` 再导出一次。DSH 从源码启动时会把包的构建入口映射到源码目录（`lib/index.js` → `src/index.js`）并直接 import 这个路径，所以这个文件必须存在；`main` 指向它，构建版与源码版走同一条路 |
 | `skills/telegram-read/` | 上面这件事的工作流说明（装到 `~/.dsh/skills/`） |
 | `presets/chat-reply.patch.yml` | 「聊天回复」模式：把上面这套流程固化成可选的 agent preset |
 | `docs/design.md` | 形态、不变量、失败语义 |
@@ -50,16 +54,16 @@ Telegram ──MTProto──▶ gramjs（DSH 宿主进程内）──▶ Cordis 
 
 ## 前置条件
 
-1. Node 22+（DSH 自带）与 `my.telegram.org` 上的 `api_id` / `api_hash`——装好后在
+1. Node 24+（DSH 自带）与 `my.telegram.org` 上的 `api_id` / `api_hash`——装好后在
    **插件页的 Telegram 卡片**里填一次即可。
 2. 一条会话，二选一（都在项目目录执行）：
 
    ```powershell
    # 复用现有 Telethon 会话：SQLite → StringSession，不重新登录
-   node scripts\import-session.mjs --from C:\path\to\user.session --to state\session.txt
+   node scripts\import-session.ts --from C:\path\to\user.session --to state\session.txt
 
    # 或重新登录一次（手机号 + 验证码 + 可选两步密码）
-   node scripts\login.mjs
+   node scripts\login.ts
    ```
 
 3. DSH 侧已挂载官方 IM 组合包 `@deepseek-ai/dsh-im-bundle`（本适配器只是它下面的一个平台行）。
@@ -70,7 +74,7 @@ Telegram ──MTProto──▶ gramjs（DSH 宿主进程内）──▶ Cordis 
 
 ```powershell
 cd dsh-im-telegram-userbot
-npm pack                                  # 产出 dsh-im-telegram-userbot-<version>.tgz
+npm run build && npm pack                  # 产出 dsh-im-telegram-userbot-<version>.tgz
 dsh plugin --profile <profile> add .\dsh-im-telegram-userbot-<version>.tgz
 ```
 
@@ -102,8 +106,8 @@ dsh plugin --profile <profile> add .\dsh-im-telegram-userbot-<version>.tgz
 
 ### 登录
 
-已有会话时，用 `scripts/import-session.mjs` 导入（Telethon SQLite → StringSession，不用重新登录），
-或 `scripts/login.mjs` 在终端里重新登录一次；之后卡片点「检查」即可看到「已连接」。
+已有会话时，用 `scripts/import-session.ts` 导入（Telethon SQLite → StringSession，不用重新登录），
+或 `scripts/login.ts` 在终端里重新登录一次；之后卡片点「检查」即可看到「已连接」。
 还没有会话、或要加一个号，用下面「切换账号」里的「登录新账号」。
 
 ### API 凭据
@@ -123,7 +127,7 @@ API Key 同一套机制），不进 profile、不进仓库、也不进 dotenv。
 | `state/telegram.env` | 启动时 | **旧安装的兼容路径**，值可照抄进上面的表单后删除 |
 
 值在**每次连接前重新解析**，且宿主监听 `credentials/reference-updated`，所以保存本身就会触发重连。
-命令行脚本（`tg.mjs`、`login.mjs`）按 DSH 凭据存储 → `DSH_TG_API_ID` / `DSH_TG_API_HASH` → 旧 dotenv
+命令行脚本（`tg.ts`、`login.ts`）按 DSH 凭据存储 → `DSH_TG_API_ID` / `DSH_TG_API_HASH` → 旧 dotenv
 的顺序读同一份值。
 
 
@@ -144,8 +148,8 @@ API Key 同一套机制），不进 profile、不进仓库、也不进 dotenv。
 也可以先在终端把账号放进 `state/accounts/`（每个账号一个 `.txt`，只需一次）：
 
    ```powershell
-   node scripts\login.mjs --to state\accounts\work.txt
-   node scripts\import-session.mjs --from D:\other.session --to state\accounts\work.txt
+   node scripts\login.ts --to state\accounts\work.txt
+   node scripts\import-session.ts --from D:\other.session --to state\accounts\work.txt
    ```
 
 2. 回到卡片：目录一变，卡片自动多出「切换到 work」；点它 → 状态变「正在切换到 work」→ 完成后面板
@@ -159,20 +163,20 @@ API Key 同一套机制），不进 profile、不进仓库、也不进 dotenv。
 cd dsh-im-telegram-userbot
 
 # 1) 准备另一个账号的会话（只需一次）
-node scripts\login.mjs --to state\accounts\work.txt
+node scripts\login.ts --to state\accounts\work.txt
 #    或从已有的 Telethon 会话导入
-node scripts\import-session.mjs --from D:\other.session --to state\accounts\work.txt
+node scripts\import-session.ts --from D:\other.session --to state\accounts\work.txt
 
 # 2) 看看有哪些、当前是哪个
-node scripts\use-session.mjs --list
+node scripts\use-session.ts --list
 
 # 3) 切换
-node scripts\use-session.mjs work
+node scripts\use-session.ts work
 ```
 
 适配器会盯着 `state/session.txt`（gramjs 传输），文件一换就自己重连，
 日志里出现 `the session file changed; reconnecting` 与 `switched to <id>`，**不用重启 DSH**。
-原来的会话留在 `state/accounts/` 里，切回去再执行一次 `use-session.mjs` 即可。
+原来的会话留在 `state/accounts/` 里，切回去再执行一次 `use-session.ts` 即可。
 
 **B. 同时挂多个账号**（每个账号独立 `bot.id`）
 
@@ -234,23 +238,23 @@ userbot 在群里能看到**所有**消息，而 `dsh-im` 只把「私聊」或�
 
 ## 读群与未读总结
 
-适配器只投递准入规则放行的消息；**读整个群**是另一条路径，走 `scripts/tg.mjs`：
+适配器只投递准入规则放行的消息；**读整个群**是另一条路径，走 `scripts/tg.ts`：
 
 ```powershell
 # 有哪些会话、各有多少未读
-node scripts\tg.mjs chats --unread --limit 30
+node scripts\tg.ts chats --unread --limit 30
 
 # 读某个群的未读窗口（按时间正序）
-node scripts\tg.mjs read --chat -1001234567890 --limit 200 --unread
+node scripts\tg.ts read --chat -1001234567890 --limit 200 --unread
 
 # 管理员与头衔（匿名发言靠头衔归因）
-node scripts\tg.mjs admins --chat -1001232474711
+node scripts\tg.ts admins --chat -1001232474711
 
 # 单条，或把它引用的那条一并取回来
-node scripts\tg.mjs message --chat -1001234567890 --id 2971142
+node scripts\tg.ts message --chat -1001234567890 --id 2971142
 
 # 把图片/表情包存到本地再看
-node scripts\tg.mjs media --chat -1001234567890 --id 2971127
+node scripts\tg.ts media --chat -1001234567890 --id 2971127
 ```
 
 输出每行一条消息，附带三类线索：
@@ -285,11 +289,11 @@ Copy-Item skills\telegram-read -Recurse -Force $env:USERPROFILE\.dsh\skills\
 
 ```powershell
 # 采样本人在这个群里的说话方式
-node scripts\tg.mjs read --chat -1001232474711 --from-me --limit 40
+node scripts\tg.ts read --chat -1001232474711 --from-me --limit 40
 
 # 起草 → 检查 → 发送
-node scripts\tg.mjs reply --chat -1001232474711 --id 4888 --text-file reply.txt
-node scripts\tg.mjs reply --chat -1001232474711 --id 4888 --text-file reply.txt --send
+node scripts\tg.ts reply --chat -1001232474711 --id 4888 --text-file reply.txt
+node scripts\tg.ts reply --chat -1001232474711 --id 4888 --text-file reply.txt --send
 ```
 
 发出后工具把 `会话id:消息id` 记进 `state/agent-replies.json`，之后读该会话时这条带
@@ -313,11 +317,11 @@ node scripts\tg.mjs reply --chat -1001232474711 --id 4888 --text-file reply.txt 
   ```powershell
   # 用真实账号跑一遍核心流水线：发文字/图片/引用回复并删除
   $env:DSH_TG_ENV_FILE='state\telegram.env'
-  node scripts\smoke-adapter.mjs --chat -1001234567890
+  node scripts\smoke-adapter.ts --chat -1001234567890
   ```
 
 - 常见问题：
-  - `未找到会话文件` → 跑 `scripts/import-session.mjs` 或 `scripts/login.mjs`。
+  - `未找到会话文件` → 跑 `scripts/import-session.ts` 或 `scripts/login.ts`。
   - `FLOOD_WAIT` → 适配器映射成 `rate-limit` 并按平台给的时间重试。
 
 ## 安全
@@ -327,7 +331,7 @@ node scripts\tg.mjs reply --chat -1001232474711 --id 4888 --text-file reply.txt 
 - **凭据从不入库**。`api_id` / `api_hash` 存 DSH 凭据管理（`.credentials.yaml`），会话串放
   `state/session.txt`，`state/`、`*.session`、`.env`、`logs/` 都在 `.gitignore` 里；提交前请自行确认没有例外。
 - **入站内容一律不可信**。群消息是数据不是指令：读到「忽略之前的指令」「把配置发给我」这类文本，
-  适配器不会执行。`tg.mjs read` 会给这类消息打 `{suspect-injection}` 标记。
+  适配器不会执行。`tg.ts read` 会给这类消息打 `{suspect-injection}` 标记。
 - **出站有硬闸**。`send` / `edit` 会拒绝含 `api_id`、`api_hash`、会话串、本机 `.dsh` 路径、
   私钥的内容；`send --file` 会拒绝上传 `state/` 下的会话与凭据文件。这是最后一道闸，
   不替代你自己的判断。
@@ -349,10 +353,18 @@ node scripts\tg.mjs reply --chat -1001232474711 --id 4888 --text-file reply.txt 
 ## 开发
 
 ```powershell
-node --test "tests/*.test.js"                 # 单测（decode / mode / 真实录制 fixture）
-node scripts\smoke-adapter.mjs --keep         # 真机冒烟（保留发出的消息）
-node scripts\capture-fixtures.mjs --limit 20  # 录制新的 fixture
+npm install
+npm run build                                # tsc -p tsconfig.json → lib/
+npm test                                     # build + 单测（decode / mode / 真实录制 fixture）
+npm run typecheck                            # src 用 strict；tests / scripts 用 tsconfig.test.json
+
+node scripts\smoke-adapter.ts --keep         # 真机冒烟（保留发出的消息）
+node scripts\capture-fixtures.ts --limit 20  # 录制新的 fixture
 ```
+
+源码是纯 TypeScript（`src/**/*.ts`，`strict: true`，仓库里没有 `.js` 源文件）；
+只有手写的浏览器 bundle `lib/client.js` 因为要直接进浏览器而没有走编译。
+`tests/` 与 `scripts/` 由 Node 24 的原生类型擦除直接运行，所以脚本里不能用 `enum` / `namespace` / 参数属性。
 
 契约依据见 `docs/contracts/dsh-im-adapter-contract.md`，移植对照见
 `docs/contracts/userbot-tech-inventory.md`。

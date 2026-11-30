@@ -1,15 +1,78 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { GramjsTransport, TransportError } from '../src/transport/gramjs.js'
+import type { Api, TelegramClient } from 'telegram'
+
+import { GramjsTransport, TransportError, type TransportConfig } from '../lib/transport/gramjs.js'
 
 const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }
 
+/** The gramjs client members a test scripts; the transport calls only what its method needs. */
+type ClientStub = Record<string, unknown>
+
+/** The parameters one scripted gramjs call receives, with the fields the assertions read. */
+interface StubParams {
+  /** `sendMessage` / `editMessage` body. */
+  parseMode?: string
+  replyTo?: number
+  topMsgId?: number
+  text?: string
+  message?: number
+  /** `getMessages` paging. */
+  limit?: number
+  maxId?: number
+}
+
+/** A request body one scripted `invoke` receives, with the fields the assertions read. */
+interface StubRequest {
+  className?: string
+  id?: number
+  unpin?: boolean
+  bannedRights?: {
+    sendMessages?: boolean
+    viewMessages?: boolean
+    untilDate?: number
+  }
+}
+
+/**
+ * The options the stub transport is built with: nothing connects, so the session file is never
+ * read and the event ring is small enough to poll.
+ *
+ * @param config - the options one test overrides.
+ * @returns the configuration.
+ */
+function testConfig(config: Partial<TransportConfig> = {}): TransportConfig {
+  return { sessionStringFile: '', eventBuffer: 50, ...config }
+}
+
+/**
+ * Bridge a scripted client onto the gramjs client the transport holds: `TelegramClient` carries
+ * the protocol's connection and request plumbing, while a test drives a few methods of it.
+ *
+ * @param client - the scripted members.
+ * @returns the client the transport calls.
+ */
+function asClient(client: object): TelegramClient {
+  return client as TelegramClient
+}
+
+/**
+ * Bridge a message fixture onto `Api.Message`: gramjs' class carries the whole construction
+ * surface, while `describe` reads a handful of fields off the message it receives.
+ *
+ * @param value - the fixture.
+ * @returns the message the transport receives.
+ */
+function asMessage(value: object): Api.Message {
+  return value as Api.Message
+}
+
 /** A transport whose gramjs client is replaced by a scripted stub. */
-function transportWith(client, config = {}) {
-  const transport = new GramjsTransport({ account: 'test', eventBuffer: 50, ...config }, { logger })
+function transportWith(client: ClientStub, config: Partial<TransportConfig> = {}) {
+  const transport = new GramjsTransport(testConfig(config), { logger })
   // Every outbound call resolves the peer first; a stub only scripts what its test exercises.
-  transport.client = { getInputEntity: async () => group, ...client }
+  transport.client = asClient({ getInputEntity: async () => group, ...client })
   return transport
 }
 
@@ -20,8 +83,8 @@ const user = { className: 'User', id: 42, firstName: 'Ann', lastName: 'Lee', use
 const group = { className: 'Channel', id: 1001, title: 'Test group' }
 
 /** One gramjs-like message with entities and a reply. */
-function message(overrides = {}) {
-  return {
+function message(overrides: object = {}): Api.Message {
+  return asMessage({
     id: 7,
     date: 1_700_000_000,
     peerId: { className: 'PeerChannel', channelId: 1001 },
@@ -33,7 +96,7 @@ function message(overrides = {}) {
     replyToMsgId: 6,
     replyTo: { replyToMsgId: 6, replyToTopId: 5 },
     ...overrides,
-  }
+  })
 }
 
 const client = {
@@ -71,7 +134,7 @@ test('an empty document still has media and no thread', async () => {
 })
 
 test('upload stages bytes and send reports the platform id', async () => {
-  const sent = []
+  const sent: StubParams[] = []
   const transport = transportWith({
     getInputEntity: async () => group,
     sendMessage: async (entity, params) => { sent.push(params); return { id: 11 } },
@@ -87,7 +150,7 @@ test('upload stages bytes and send reports the platform id', async () => {
 })
 
 test('a long body is split into several platform messages', async () => {
-  const sent = []
+  const sent: StubParams[] = []
   const transport = transportWith({
     getInputEntity: async () => group,
     sendMessage: async (entity, params) => { sent.push(params); return { id: 100 + sent.length } },
@@ -116,7 +179,7 @@ test('flood wait and platform refusals map onto transport codes', async () => {
 
 test('events long-poll returns what the ring holds', async () => {
   const transport = transportWith(client)
-  transport.queue.publish({ type: 'message', message: { id: 1 } })
+  transport.queue.publish({ type: 'message', message: { id: 1, chat: { id: -1000000001001, kind: 'channel' } } })
   const page = await transport.events(0, 10)
   assert.equal(page.events.length, 1)
   assert.equal(page.gap, false)
@@ -167,7 +230,7 @@ test('a big integer media size is reported as a number', async () => {
 })
 
 test('history longer than one platform page is collected in order', async () => {
-  const requests = []
+  const requests: StubParams[] = []
   const transport = transportWith({
     getEntity: async () => group,
     getMessages: async (entity, params) => {
@@ -291,7 +354,7 @@ test('admins carry the rank that identifies a hidden poster', async () => {
 })
 
 test('edit rewrites the message in place', async () => {
-  const calls = []
+  const calls: StubParams[] = []
   const transport = transportWith({
     getEntity: async () => group,
     editMessage: async (entity, params) => { calls.push(params); return { id: params.message } },
@@ -311,7 +374,7 @@ test('forward reports the ids the copies got', async () => {
 })
 
 test('delete revokes for everyone and reports the count', async () => {
-  const calls = []
+  const calls: Array<{ ids: number[], options: { revoke?: boolean } }> = []
   const transport = transportWith({
     getEntity: async () => group,
     deleteMessages: async (entity, ids, options) => { calls.push({ ids, options }); return [] },
@@ -341,7 +404,7 @@ test('a sticker pack lists its stickers with the emoji it advertises', async () 
 })
 
 test('sending a sticker posts the document it selected', async () => {
-  const sent = []
+  const sent: StubRequest[] = []
   const transport = transportWith({
     getEntity: async () => group,
     invoke: async request => {
@@ -409,7 +472,7 @@ test('a creator holds every right by role', async () => {
 })
 
 test('restrict resolves a bare member id through the member list', async () => {
-  const applied = []
+  const applied: StubRequest[] = []
   const transport = transportWith({
     getEntity: async () => group,
     getInputEntity: async value => {
@@ -427,7 +490,7 @@ test('restrict resolves a bare member id through the member list', async () => {
 })
 
 test('a kick also denies seeing the chat, and release clears everything', async () => {
-  const applied = []
+  const applied: StubRequest[] = []
   const transport = transportWith({
     getEntity: async () => group,
     getInputEntity: async () => ({ className: 'InputPeerUser', userId: 42 }),
@@ -452,7 +515,7 @@ test('restrict refuses a user the chat does not contain', async () => {
 })
 
 test('pin and unpin go through UpdatePinnedMessage', async () => {
-  const applied = []
+  const applied: StubRequest[] = []
   const transport = transportWith({
     getEntity: async () => group,
     invoke: async request => { applied.push(request); return {} },
