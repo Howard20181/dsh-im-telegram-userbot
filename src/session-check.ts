@@ -12,9 +12,9 @@
  * @module dsh-im-telegram-userbot/session-check
  */
 
-import { Logger, TelegramClient } from 'telegram'
-import { LogLevel } from 'telegram/extensions/Logger.js'
-import { StringSession } from 'telegram/sessions/index.js'
+import { Logger, TelegramClient } from 'teleproto'
+import { LogLevel } from 'teleproto/extensions/Logger.js'
+import { StringSession } from 'teleproto/sessions'
 
 import type { LeveledLogger } from './log.ts'
 import { MIN_SESSION_LENGTH, isAccountLabel } from './sessions.ts'
@@ -108,10 +108,9 @@ async function probe(
   account: { apiId: number; apiHash: string; session: string },
   logger: LeveledLogger | undefined,
 ): Promise<ProbeVerdict> {
-  const client = new TelegramClient(new StringSession(account.session), account.apiId, account.apiHash, {
-    connectionRetries: 1,
-    useWSS: false,
-    autoReconnect: false,
+    const client = new TelegramClient(new StringSession(account.session), account.apiId, account.apiHash, {
+      connectionRetries: 1,
+      autoReconnect: false,
     // A probe must not print; a revoked session is an expected answer here.
     baseLogger: new Logger(LogLevel.NONE),
   })

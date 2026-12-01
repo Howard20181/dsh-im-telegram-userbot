@@ -14,8 +14,8 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { TelegramClient } from 'telegram'
-import { StringSession } from 'telegram/sessions/index.js'
+import { TelegramClient } from 'teleproto'
+import { StringSession } from 'teleproto/sessions'
 
 import { resolveApiCredentialsForScript } from '../lib/credentials.js'
 
@@ -40,7 +40,7 @@ function credentials() {
 
 const { apiId, apiHash } = credentials()
 const session = new StringSession('')
-const client = new TelegramClient(session, apiId, apiHash, { connectionRetries: 3, useWSS: false })
+const client = new TelegramClient(session, apiId, apiHash, { connectionRetries: 3 })
 const rl = createInterface({ input: process.stdin, output: process.stdout })
 
 try {
