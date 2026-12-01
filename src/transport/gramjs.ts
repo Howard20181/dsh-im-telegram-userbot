@@ -18,10 +18,10 @@ import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { watch, type FSWatcher } from 'node:fs'
 
-import { Api, TelegramClient } from 'telegram'
-import { CustomFile } from 'telegram/client/uploads.js'
-import { NewMessage, type NewMessageEvent } from 'telegram/events/index.js'
-import { StringSession } from 'telegram/sessions/index.js'
+import { Api, TelegramClient } from 'teleproto'
+import { CustomFile } from 'teleproto/client/uploads'
+import { NewMessage, type NewMessageEvent } from 'teleproto/events'
+import { StringSession } from 'teleproto/sessions'
 
 import type { ResolvedApiCredentials } from '../credentials.ts'
 import type { DescribedEntity, DescribedMedia, DescribedMessage } from '../decode.ts'
@@ -603,7 +603,6 @@ export class GramjsTransport {
     }
     this.client = new TelegramClient(new StringSession(stored), apiId, apiHash, {
       connectionRetries: 5,
-      useWSS: false,
       autoReconnect: true,
     })
     try {
@@ -1727,7 +1726,8 @@ export class GramjsTransport {
       throw new TransportError('not_found', `消息 ${query.messageId} 没有媒体`)
     }
     const file = message.file
-    const chunks = this.client!.iterDownload({ file: message.media, requestSize: 512 * 1024 })
+    // teleproto takes the file positionally and reads the media off the message.
+    const chunks = this.client!.iterDownload(message, { requestSize: 512 * 1024 })
     const iterator = chunks[Symbol.asyncIterator]()
     const body = new ReadableStream({
       async pull(controller) {
