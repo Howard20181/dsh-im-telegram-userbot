@@ -5,21 +5,21 @@
 ## 1. 形态
 
 ```
-Telegram  ──MTProto──▶  src/transport/gramjs.ts  ──▶  Cordis Bot  ──▶  @deepseek-ai/dsh-im
-                        （gramjs，DSH 宿主进程内）
+Telegram  ──MTProto──▶  src/transport/teleproto.ts  ──▶  Cordis Bot  ──▶  @deepseek-ai/dsh-im
+                        （teleproto，DSH 宿主进程内）
 ```
 
-- **一个进程**。MTProto 由 gramjs 在本机宿主进程内实现，与 `dsh-im` 同 `ctx`；没有子进程、没有本地
+- **一个进程**。MTProto 由 teleproto 在本机宿主进程内实现，与 `dsh-im` 同 `ctx`；没有子进程、没有本地
   HTTP 桥、没有单实例锁。
 - 适配器只实现平台 hook（`sendPayload`、`upload`、`deletePart`、`classify`、`getMessage`、`members`、
   mode），mode 选择、降级评分、分片、重试、回执持久化都在 IM 内核里。
-- 传输层是 `src/transport/`：`gramjs.ts` 实现 `start/stop/status/events/send/upload/delete/messages/
+- 传输层是 `src/transport/`：`teleproto.ts` 实现 `start/stop/status/events/send/upload/delete/messages/
   message/members/media`，产出与 `decode.ts` 约定一致的平台 JSON。凭据变更的监听见 `index.ts`：一对值一改就重连，
   账号切换对上层透明。
 
 ### 会话与凭据
 
-- 会话是 gramjs 的 `StringSession`，默认 `state/session.txt`。它解码器兼容 Telethon 的 352 字节布局，
+- 会话是 teleproto 的 `StringSession`，默认 `state/session.txt`。它解码器兼容 Telethon 的 352 字节布局，
   因此现有 Telethon 会话可以用 `scripts/import-session.mjs` 直接迁移，无需重新登录。
 - `api_id` / `api_hash` 放在 `state/telegram.env`（`secretsFile`），不进 profile patch。
 - 多账号是「一份会话一个文件」：`state/accounts/<名字>.txt`，卡片上的「切换到 …」就是覆盖
@@ -54,13 +54,13 @@ Telegram  ──MTProto──▶  src/transport/gramjs.ts  ──▶  Cordis Bot
 ### 3.1 入站
 
 ```
-gramjs NewMessage ──event.message──▶ describe() ──▶ 事件环 ──长轮询──▶ decode ──▶ bot.receive(session)
+teleproto NewMessage ──event.message──▶ describe() ──▶ 事件环 ──长轮询──▶ decode ──▶ bot.receive(session)
 ```
 
 - ACK 即游标前移：适配器只在 `await bot.receive(session)` 返回后才推进自己的游标，`receive` 会等所有
   `satori/receive` 监听器（host 在这里把消息写进 store）成功才 resolve。被拒的消息不 ACK。
 - 事件环（`eventBuffer`，默认 2000）覆盖长轮询间隙；溢出时报告 `gap` 并记警告。
-- 媒体字段逐项容错读取：某些文档属性会让 gramjs 的 `file.width` 抛错，不能让一条贴纸拖垮整条消息。
+- 媒体字段逐项容错读取：某些文档属性会让 teleproto 的 `file.width` 抛错，不能让一条贴纸拖垮整条消息。
 
 ### 3.2 出站
 
@@ -81,7 +81,7 @@ gramjs NewMessage ──event.message──▶ describe() ──▶ 事件环 �
 
 ## 4. 媒体
 
-- 入站：`/media?chat=&message=` 内部路由把 gramjs 的下载流原样转成 HTTP 响应，`dsh-im` 按
+- 入站：`/media?chat=&message=` 内部路由把 teleproto 的下载流原样转成 HTTP 响应，`dsh-im` 按
   `media.maxBytes` 自行截断；不落临时文件。
 - 出站：`upload` 把字节暂存成 token（1 小时），`sendPayload` 发送时再取出；暂存不随发送删除，
   因为内核重试同一 payload 时 token 仍需有效。
@@ -91,5 +91,5 @@ gramjs NewMessage ──event.message──▶ describe() ──▶ 事件环 �
 - **编辑与删除事件不入库**：存储只追加。
 - **本账号在任何客户端的发言都不会入库**（见 2.2）。
 - **没有流式输出**：只实现 `final` 策略，`editPayload` / `streamDriver` 未实现。
-- **断线补洞**：gramjs 没有 Telethon 的 `catch_up`，长时间断线期间的消息不会补收。
+- **断线补洞**：teleproto 没有 Telethon 的 `catch_up`，长时间断线期间的消息不会补收。
 - **会话文件与 `api_hash` 等价于账号凭据**，已在 `.gitignore` 排除，切勿提交。
