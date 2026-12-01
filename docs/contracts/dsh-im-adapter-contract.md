@@ -4,7 +4,7 @@
 
 - 引用基准：`deepseek-harness`（下称 DSH 仓库）。所有 `路径:行号` 都相对该仓库根，行号取自 2026-11-29 的 checkout；DSH 是 pre-stable 项目，升级后需重新核对。
 - 术语：**core** = `@deepseek-ai/cordis-plugin-im-core`（`vendor/im/core`，Satori 内核，提供 `Bot`/`Adapter`/元素树/流水线）；**host** = `@deepseek-ai/dsh-im`（`packages/experimental/im`，提供入库、`im/message` 瀑布、会话托管、`im_*` 工具）。
-- 本项目的形态（见 `README.md`）：`src/` 是 Cordis 插件、`TelegramBot extends Adapter`、与 dsh-im 同进程；MTProto 由 gramjs 在同一进程内实现（`src/transport/gramjs.ts`），没有跨进程桥。
+- 本项目的形态（见 `README.md`）：`src/` 是 Cordis 插件、`TelegramBot extends Adapter`、与 dsh-im 同进程；MTProto 由 teleproto 在同一进程内实现（`src/transport/teleproto.ts`），没有跨进程桥。
 - 本文只写契约与结论，不复述实现细节；需要看样板时对照 `vendor/im/adapter-qq`（无编辑、有被动回复）和 `vendor/im/adapter-lark`（有编辑、有线程、有卡片）。
 
 ---
@@ -384,7 +384,7 @@ ctx.im.stream(...)  ──▶ bot.stream(target, options)   send.ts:230-280（�
 | 4 | **`im_reply` 的 quote 语义** | quote 要求「同 chat 已入库」，且平台 id 取 `aliases[0] ?? message.id`（`send.ts:636-646`）。userbot 的 `reply_to_msg_id` 需要 chat 作用域，而 `message.id` 已按第 2 条加了命名空间 | 把命名空间做成**可解析的**（例如 `<peerId>:<msgId>`），`sendPayload` 里拆回来；或把平台 id 放 `aliases[0]`，让 `quoteId` 优先取它 |
 | 5 | **话题/线程** | `chat.type: 'topic'` 不参与 addressed；`Target.thread` 只在调用方显式给或 quote 带来时出现（`send.ts:338`、`api.ts:578-583`） | 论坛群统一 `chat.type = 'group'`，把 topic id 放 `thread`；`event.reply` 会默认带上 `thread`（`index.ts:441`），因此「在 topic 里答」是默认行为 |
 | 6 | **回执与 FloodWait** | `rate-limit` 只在 `published === 'no'` 或幂等时重试（`bot.ts:836-838`）；FloodWait 必须落到 `PlatformError('rate-limit', …, { retryAfterMs })`（`errors.ts:11-19`） | 传输层把 `FLOOD_WAIT_<n>` 的秒数映射成 `retryAfterMs`；普通限速按可重试处理 |
-| 7 | **媒体与权限** | 入站 `satori:` 源必须落在「接收该消息的 bot」路由下（`media-source.ts:204-209`）；userbot 的下载需要会话凭证，正是这条设计的用意 | 内部路由把 gramjs 下载流原样转出；传输层负责 `accessHash` 与会话上限 |
+| 7 | **媒体与权限** | 入站 `satori:` 源必须落在「接收该消息的 bot」路由下（`media-source.ts:204-209`）；userbot 的下载需要会话凭证，正是这条设计的用意 | 内部路由把 teleproto 下载流原样转出；传输层负责 `accessHash` 与会话上限 |
 | 8 | **单进程内的确认边界** | 适配器与传输层同进程，但 ACK 语义（第 0 节第 1 条）与 `published` 语义（第 4.4 节）仍取决于「平台是否接受」而不取决于「调用是否返回」 | 传输层只回 `sent`（平台给了消息 id）或抛错；`unknown` 只用于连接中断这类结果不明的情况 |
 
 ---

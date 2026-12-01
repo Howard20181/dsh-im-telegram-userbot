@@ -2,7 +2,7 @@
  * Sign a *new* Telegram account in from the Plugins page, while another account is running.
  *
  * The card has no text input, so the page DSH opens does the typing: a loopback HTTP server in
- * this process serves the form and relays phone / code / two-step password into gramjs' login
+ * this process serves the form and relays phone / code / two-step password into teleproto' login
  * callbacks. Nothing here touches the running account: the login uses its own client and only
  * writes `state/accounts/<name>.txt` when Telegram confirms it.
  *
@@ -12,9 +12,9 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { TelegramClient, Api } from 'telegram'
-import { computeCheck } from 'telegram/Password.js'
-import { StringSession } from 'telegram/sessions/index.js'
+import { TelegramClient, Api } from 'teleproto'
+import { computeCheck } from 'teleproto/Password.js'
+import { StringSession } from 'teleproto/sessions'
 
 import { isCredentialService, type ServiceContext } from './credentials.ts'
 import type { LeveledLogger } from './log.ts'
@@ -190,7 +190,7 @@ export class LoginService {
     this.qr = null
     this.attempts = 0
     // Resolve any pending callback with an empty answer: a cancelled login must not leave
-    // gramjs waiting on a promise nobody will settle.
+    // teleproto waiting on a promise nobody will settle.
     this.#wake('code', '')
     this.#wake('password', '')
     if (client !== null) await client.destroy?.().catch(() => {})
@@ -209,7 +209,6 @@ export class LoginService {
     const session = new StringSession('')
     const client = new TelegramClient(session, this.config.apiId, this.config.apiHash, {
       connectionRetries: 3,
-      useWSS: false,
     })
     this.client = client
     this.pending = (async () => {
@@ -247,7 +246,7 @@ export class LoginService {
   /**
    * Run the QR login loop and return the authorized account.
    *
-   * gramjs' own `signInUserWithQrCode` cannot be used here: after the phone approves the
+   * teleproto' own `signInUserWithQrCode` cannot be used here: after the phone approves the
    * token, its next `ExportLoginToken` call answers `LoginTokenSuccess` and that helper
    * throws "Unexpected" instead of finishing. This loop handles every answer itself.
    *
@@ -395,10 +394,9 @@ export class LoginService {
     this.phone = number
     this.state = 'starting'
     const session = new StringSession('')
-    const client = new TelegramClient(session, this.config.apiId, this.config.apiHash, {
-      connectionRetries: 3,
-      useWSS: false,
-    })
+      const client = new TelegramClient(session, this.config.apiId, this.config.apiHash, {
+        connectionRetries: 3,
+      })
     this.client = client
     this.pending = (async () => {
       try {

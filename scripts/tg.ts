@@ -31,7 +31,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { GramjsTransport } from '../lib/transport/gramjs.js'
+import { TeleprotoTransport } from '../lib/transport/teleproto.js'
 import { resolveApiCredentialsForScript } from '../lib/credentials.js'
 import { resolveSessionForScript } from '../lib/sessions.js'
 
@@ -416,7 +416,7 @@ async function connect() {
     fail('缺少 api_id / api_hash：在 state/telegram.env 写入 TG_API_ID / TG_API_HASH')
   }
   const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }
-  const transport = new GramjsTransport(config, { logger })
+  const transport = new TeleprotoTransport(config, { logger })
   const status = await transport.start()
   if (status.me === null) fail(status.error || '会话未授权')
   return transport
@@ -445,7 +445,7 @@ function chatIdOf(value) {
 /**
  * The peer a transport call takes.
  *
- * `--chat` may be a username, which gramjs resolves by name; the transport's published
+ * `--chat` may be a username, which teleproto resolves by name; the transport's published
  * signatures type the peer as a number although its entity lookup accepts either form.
  *
  * @param chatId - marked numeric id or username, as {@link chatIdOf} reports it.

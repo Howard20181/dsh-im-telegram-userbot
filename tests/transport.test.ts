@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import type { Api, TelegramClient } from 'telegram'
+import type { Api, TelegramClient } from 'teleproto'
 
-import { GramjsTransport, TransportError, type TransportConfig } from '../lib/transport/gramjs.js'
+import { TeleprotoTransport, TransportError, type TransportConfig } from '../lib/transport/teleproto.js'
 
 const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }
 
-/** The gramjs client members a test scripts; the transport calls only what its method needs. */
+/** The teleproto client members a test scripts; the transport calls only what its method needs. */
 type ClientStub = Record<string, unknown>
 
-/** The parameters one scripted gramjs call receives, with the fields the assertions read. */
+/** The parameters one scripted teleproto call receives, with the fields the assertions read. */
 interface StubParams {
   /** `sendMessage` / `editMessage` body. */
   parseMode?: string
@@ -47,7 +47,7 @@ function testConfig(config: Partial<TransportConfig> = {}): TransportConfig {
 }
 
 /**
- * Bridge a scripted client onto the gramjs client the transport holds: `TelegramClient` carries
+ * Bridge a scripted client onto the teleproto client the transport holds: `TelegramClient` carries
  * the protocol's connection and request plumbing, while a test drives a few methods of it.
  *
  * @param client - the scripted members.
@@ -58,7 +58,7 @@ function asClient(client: object): TelegramClient {
 }
 
 /**
- * Bridge a message fixture onto `Api.Message`: gramjs' class carries the whole construction
+ * Bridge a message fixture onto `Api.Message`: teleproto' class carries the whole construction
  * surface, while `describe` reads a handful of fields off the message it receives.
  *
  * @param value - the fixture.
@@ -68,9 +68,9 @@ function asMessage(value: object): Api.Message {
   return value as Api.Message
 }
 
-/** A transport whose gramjs client is replaced by a scripted stub. */
+/** A transport whose teleproto client is replaced by a scripted stub. */
 function transportWith(client: ClientStub, config: Partial<TransportConfig> = {}) {
-  const transport = new GramjsTransport(testConfig(config), { logger })
+  const transport = new TeleprotoTransport(testConfig(config), { logger })
   // Every outbound call resolves the peer first; a stub only scripts what its test exercises.
   transport.client = asClient({ getInputEntity: async () => group, ...client })
   return transport
@@ -82,7 +82,7 @@ const user = { className: 'User', id: 42, firstName: 'Ann', lastName: 'Lee', use
 /** A group entity the stub resolves. */
 const group = { className: 'Channel', id: 1001, title: 'Test group' }
 
-/** One gramjs-like message with entities and a reply. */
+/** One teleproto-like message with entities and a reply. */
 function message(overrides: object = {}): Api.Message {
   return asMessage({
     id: 7,
@@ -199,7 +199,7 @@ test('members page reports an offset cursor', async () => {
   assert.equal(page.next, 1)
 })
 
-test('the gramjs event envelope is unwrapped into one inbound event', async () => {
+test('the teleproto event envelope is unwrapped into one inbound event', async () => {
   const transport = transportWith(client)
   await transport.handleEvent({ message: message() })
   await transport.handleEvent({})

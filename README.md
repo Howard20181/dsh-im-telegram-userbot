@@ -4,15 +4,15 @@
 [`@deepseek-ai/dsh-im`](https://www.npmjs.com/package/@deepseek-ai/dsh-im) 的一个平台适配器。
 
 ```
-Telegram ──MTProto──▶ gramjs（DSH 宿主进程内）──▶ Cordis Bot ──▶ @deepseek-ai/dsh-im
+Telegram ──MTProto──▶ teleproto（DSH 宿主进程内）──▶ Cordis Bot ──▶ @deepseek-ai/dsh-im
 ```
 
 - 一个 Cordis 插件包，`TelegramBot extends Adapter`，与 `dsh-im` 同进程：Satori 元素树解码、`text` mode 的 HTML
   序列化、上传与内部 `satori:` 媒体路由都在这里，其余（mode 选择、降级、分片、重试、回执）由 IM 内核完成。
-- MTProto 由 **gramjs** 在宿主进程里跑（与官方飞书/QQ 适配器同为「进程内实现协议」的形态），**没有第二个进程**。
+- MTProto 由 **teleproto** 在宿主进程里跑（与官方飞书/QQ 适配器同为「进程内实现协议」的形态），**没有第二个进程**。
 
 技术来源是一个自用的 Telethon userbot（`app/userbot.py`、`app/rate_limiter.py`、`app/media.py`、
-`scripts/login_session.py`），改写为 gramjs 实现。
+`scripts/login_session.py`），改写为 teleproto 实现。
 
 ## 为什么不是 Bot API
 
@@ -33,11 +33,11 @@ Telegram ──MTProto──▶ gramjs（DSH 宿主进程内）──▶ Cordis 
 | `src/index.ts` | Cordis 插件：`TelegramBot`、内部 `/media` 路由、生命周期、`classify` |
 | `src/mode.ts` | `text` mode：元素 → `{html, text}` 对，分片，`check` |
 | `src/decode.ts` | 平台消息 JSON → `InboundMessage`（命名空间化 id、实体、媒体、提及、引用） |
-| `src/transport/gramjs.ts` | 进程内 MTProto：会话、事件流、收发、历史、成员、媒体 |
+| `src/transport/teleproto.ts` | 进程内 MTProto：会话、事件流、收发、历史、成员、媒体 |
 | `src/sessions.ts` | `TG_SESSIONS` / `TG_ACTIVE_ACCOUNT` 两个凭据里的账号目录：列表、当前生效、切换 |
 | `src/accounts.ts` | 插件页卡片背后的账号目录：缓存校验、导入旧文件、监听凭据变更 |
 | `src/account.ts` | 插件页卡片本身：状态、按钮、操作 |
-| `src/login-service.ts` | 扫码 / 手机号登录状态机（gramjs） |
+| `src/login-service.ts` | 扫码 / 手机号登录状态机（teleproto） |
 | `src/login-server.ts` | 登录期间的一次性 `127.0.0.1` 页面 |
 | `src/log.ts` | 落盘日志（profile 里排错用） |
 | `src/config.ts` | 行配置 schema（Schemastery） |
@@ -174,7 +174,7 @@ node scripts\use-session.ts --list
 node scripts\use-session.ts work
 ```
 
-适配器会盯着 `state/session.txt`（gramjs 传输），文件一换就自己重连，
+适配器会盯着 `state/session.txt`（teleproto 传输），文件一换就自己重连，
 日志里出现 `the session file changed; reconnecting` 与 `switched to <id>`，**不用重启 DSH**。
 原来的会话留在 `state/accounts/` 里，切回去再执行一次 `use-session.ts` 即可。
 

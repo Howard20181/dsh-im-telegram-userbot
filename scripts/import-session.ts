@@ -1,8 +1,8 @@
 /**
- * Import an existing Telethon SQLite session into the gramjs `StringSession` file the
+ * Import an existing Telethon SQLite session into the teleproto `StringSession` file the
  * adapter reads, so switching transports needs no re-login.
  *
- * gramjs decodes the same dc / address / port / auth_key layout Telethon stores, so the
+ * teleproto decodes the same dc / address / port / auth_key layout Telethon stores, so the
  * conversion is a straight re-encoding of the `sessions` row.
  *
  * Usage: node scripts/import-session.mjs [--from PATH] [--to PATH]
@@ -24,7 +24,7 @@ const argOf = (name, fallback) => {
 const from = resolve(argOf('--from', join(ROOT, 'state', 'user.session')))
 const to = resolve(argOf('--to', join(ROOT, 'state', 'session.txt')))
 
-/** Encode one Telethon `sessions` row as a gramjs StringSession. */
+/** Encode one Telethon `sessions` row as a teleproto StringSession. */
 function encode({ dcId, address, port, authKey }) {
   const addressBuffer = Buffer.from(address, 'latin1')
   const lengthBuffer = Buffer.alloc(2)
@@ -38,7 +38,7 @@ function encode({ dcId, address, port, authKey }) {
     portBuffer,
     Buffer.from(authKey),
   ])
-  // Version prefix `1` selects gramjs' own decoder; its Telethon branch reads this layout.
+  // Version prefix `1` selects teleproto' own decoder; its Telethon branch reads this layout.
   return `1${payload.toString('base64')}`
 }
 

@@ -1,46 +1,46 @@
 /**
- * In-process MTProto transport: gramjs holds the user session inside the DSH host process,
+ * In-process MTProto transport: teleproto holds the user session inside the DSH host process,
  * so the adapter needs no second runtime and no local HTTP bridge.
  *
  * It produces the JSON the decoder consumes (`{type:'message', message:
  * {id, date, chat, sender, text, entities, media, replyToId, threadId}}`), so `decode.js`,
  * `mode.js` and every adapter hook stay unchanged.
  *
- * The session is a gramjs `StringSession` in `state/session.txt`. It can be produced by
+ * The session is a teleproto `StringSession` in `state/session.txt`. It can be produced by
  * `scripts/login.mjs`, or imported from an existing Telethon file by
- * `scripts/import-session.mjs` (gramjs' decoder accepts Telethon's session layout, so no
+ * `scripts/import-session.mjs` (teleproto' decoder accepts Telethon's session layout, so no
  * re-login is needed).
  *
- * @module dsh-im-telegram-userbot/transport/gramjs
+ * @module dsh-im-telegram-userbot/transport/teleproto
  */
 
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { watch, type FSWatcher } from 'node:fs'
 
-import { Api, TelegramClient } from 'telegram'
-import { CustomFile } from 'telegram/client/uploads.js'
-import { NewMessage, type NewMessageEvent } from 'telegram/events/index.js'
-import { StringSession } from 'telegram/sessions/index.js'
+import { Api, TelegramClient } from 'teleproto'
+import { CustomFile } from 'teleproto/client/uploads'
+import { NewMessage, type NewMessageEvent } from 'teleproto/events'
+import { StringSession } from 'teleproto/sessions'
 
 import type { ResolvedApiCredentials } from '../credentials.ts'
 import type { DescribedEntity, DescribedMedia, DescribedMessage } from '../decode.ts'
 import type { LeveledLogger } from '../log.ts'
 
-/** An entity as gramjs reports it: a user, a group, or a channel. */
-type GramjsEntity = Api.TypeUser | Api.TypeChat
+/** An entity as teleproto reports it: a user, a group, or a channel. */
+type TeleprotoEntity = Api.TypeUser | Api.TypeChat
 
-/** An id gramjs hands out as a `big-integer` object. */
+/** An id teleproto hands out as a `big-integer` object. */
 interface BigNumberLike {
   /** @returns the id as a JavaScript number. */
   toJSNumber(): number
 }
 
-/** The fields gramjs puts on a refused platform call. */
+/** The fields teleproto puts on a refused platform call. */
 interface TelegramCallError {
   /** The platform's error code, such as `CHAT_WRITE_FORBIDDEN`. */
   errorMessage?: string
-  /** The gramjs error class name, such as `FloodWaitError`. */
+  /** The teleproto error class name, such as `FloodWaitError`. */
   className?: string
   /** Seconds the platform asked the caller to wait. */
   seconds?: number
@@ -59,14 +59,14 @@ function isBigNumber(value: unknown): value is BigNumberLike {
 }
 
 /**
- * Plain number of an id gramjs may hand out as a number, a `BigInt`, or a `big-integer` object.
+ * Plain number of an id teleproto may hand out as a number, a `BigInt`, or a `big-integer` object.
  *
  * @param value - the id or size, already a number.
  * @returns the number.
  */
 function num(value: number): number
 /**
- * Plain number of an id gramjs may hand out as a number, a `BigInt`, or a `big-integer` object.
+ * Plain number of an id teleproto may hand out as a number, a `BigInt`, or a `big-integer` object.
  *
  * @param value - the id or size.
  * @returns the number, or undefined when the value carries none.
@@ -82,9 +82,9 @@ function num(value: unknown): number | undefined {
 }
 
 /**
- * Read one gramjs getter without letting its internals fail the whole message.
+ * Read one teleproto getter without letting its internals fail the whole message.
  *
- * Some document attributes make `message.file.width` throw inside gramjs (`_fromAttr` calls an
+ * Some document attributes make `message.file.width` throw inside teleproto (`_fromAttr` calls an
  * `instanceof` on a class that is not exported in that context), and a sticker must still be
  * described as a sticker rather than dropping the message.
  *
@@ -102,10 +102,10 @@ function safe<T extends object, K extends keyof T>(object: T | undefined | null,
 
 /**
  * Telegram's marked chat id of a peer: users `+id`, small groups `-id`, channels and
- * supergroups `-100<channelId>`. Computed here (not via gramjs) so the description depends
+ * supergroups `-100<channelId>`. Computed here (not via teleproto) so the description depends
  * only on the peer's fields.
  *
- * @param peer - gramjs `PeerUser` / `PeerChat` / `PeerChannel`, which always carries one id.
+ * @param peer - teleproto `PeerUser` / `PeerChat` / `PeerChannel`, which always carries one id.
  * @returns the marked id.
  */
 function peerId(peer: Api.TypePeer): number
@@ -140,13 +140,13 @@ function messageOf(error: unknown): string {
 }
 
 /**
- * A `long` field gramjs serializes from a plain number.
+ * A `long` field teleproto serializes from a plain number.
  *
- * gramjs writes `long` through `Helpers.toSignedLittleBuffer`, which accepts a number and
+ * teleproto writes `long` through `Helpers.toSignedLittleBuffer`, which accepts a number and
  * produces the bytes a `big-integer` object would; only its declarations name `big-integer`, and
  * this package does not depend on that module. The value is passed through unchanged.
  *
- * The return type is `any` because no type reaches gramjs's `long` from a number without turning
+ * The return type is `any` because no type reaches teleproto's `long` from a number without turning
  * it into a `big-integer` object, which would change the value the request carries.
  *
  * @param value - the number or `BigInt` the field carries.
@@ -170,7 +170,7 @@ function asDocument(document: Api.TypeDocument): Api.Document {
 }
 
 /** The entity classes that carry a `title`. */
-type TitledEntity = Extract<GramjsEntity, { className: 'Chat' | 'Channel' | 'ChatForbidden' | 'ChannelForbidden' }>
+type TitledEntity = Extract<TeleprotoEntity, { className: 'Chat' | 'Channel' | 'ChatForbidden' | 'ChannelForbidden' }>
 
 /**
  * Whether this entity class carries a `title`.
@@ -178,7 +178,7 @@ type TitledEntity = Extract<GramjsEntity, { className: 'Chat' | 'Channel' | 'Cha
  * @param entity - the entity, or null.
  * @returns true when the entity carries a `title` field.
  */
-function isTitled(entity: GramjsEntity | null | undefined): entity is TitledEntity {
+function isTitled(entity: TeleprotoEntity | null | undefined): entity is TitledEntity {
   return entity !== null && entity !== undefined && 'title' in entity
 }
 
@@ -188,7 +188,7 @@ function isTitled(entity: GramjsEntity | null | undefined): entity is TitledEnti
  * @param entity - the entity, or null.
  * @returns the title, or undefined for a class without one.
  */
-function titleOf(entity: GramjsEntity | null | undefined): string | undefined {
+function titleOf(entity: TeleprotoEntity | null | undefined): string | undefined {
   return isTitled(entity) && typeof entity.title === 'string' ? entity.title : undefined
 }
 
@@ -198,7 +198,7 @@ function titleOf(entity: GramjsEntity | null | undefined): string | undefined {
  * @param entity - the entity, or null.
  * @returns the two names, empty for a class without them.
  */
-function namesOf(entity: GramjsEntity | null | undefined): string {
+function namesOf(entity: TeleprotoEntity | null | undefined): string {
   if (entity === null || entity === undefined) return ''
   const first = 'firstName' in entity && typeof entity.firstName === 'string' ? entity.firstName : ''
   const last = 'lastName' in entity && typeof entity.lastName === 'string' ? entity.lastName : ''
@@ -211,7 +211,7 @@ function namesOf(entity: GramjsEntity | null | undefined): string {
  * @param entity - the entity, or null.
  * @returns the username, empty for a class without one.
  */
-function usernameOf(entity: GramjsEntity | null | undefined): string {
+function usernameOf(entity: TeleprotoEntity | null | undefined): string {
   if (entity === null || entity === undefined) return ''
   return 'username' in entity && typeof entity.username === 'string' ? entity.username : ''
 }
@@ -222,7 +222,7 @@ function usernameOf(entity: GramjsEntity | null | undefined): string {
  * @param entity - the sender, or null.
  * @returns true for a user flagged as a bot.
  */
-function isBotOf(entity: GramjsEntity | null | undefined): boolean {
+function isBotOf(entity: TeleprotoEntity | null | undefined): boolean {
   return entity !== null && entity !== undefined && 'bot' in entity ? Boolean(entity.bot) : false
 }
 
@@ -236,7 +236,7 @@ const PAGE_LIMIT = 100
 const MAX_HISTORY = 30000
 /** How long an uploaded buffer stays available for a retried send. */
 const UPLOAD_TTL_MS = 60 * 60 * 1000
-/** gramjs entity classes → the platform entity vocabulary the decoder reads. */
+/** teleproto entity classes → the platform entity vocabulary the decoder reads. */
 const ENTITY_TYPES: Record<string, string> = {
   MessageEntityBold: 'bold',
   MessageEntityItalic: 'italic',
@@ -262,7 +262,7 @@ const ENTITY_TYPES: Record<string, string> = {
 export interface TransportEvent {
   /** Event kind; the adapter decodes only `message`. */
   type: string
-  /** The described message, as {@link GramjsTransport.describe} reports it. */
+  /** The described message, as {@link TeleprotoTransport.describe} reports it. */
   message?: DescribedMessage
   /** Ring cursor, which advances on every publish. */
   cursor: number
@@ -330,7 +330,7 @@ export interface TransportContext {
   logger: LeveledLogger
 }
 
-/** A buffer staged by {@link GramjsTransport.upload}, waiting for the `send` that names it. */
+/** A buffer staged by {@link TeleprotoTransport.upload}, waiting for the `send` that names it. */
 export interface StagedUpload {
   /** The bytes. */
   data: Uint8Array
@@ -462,8 +462,8 @@ export class EventQueue {
   }
 }
 
-/** gramjs MTProto transport: one client in the host process. */
-export class GramjsTransport {
+/** teleproto MTProto transport: one client in the host process. */
+export class TeleprotoTransport {
   /** Resolved adapter configuration. */
   config: TransportConfig
 
@@ -483,7 +483,7 @@ export class GramjsTransport {
   error: string
 
   /** Entity cache, keyed by marked peer id. */
-  entities: Map<string, GramjsEntity>
+  entities: Map<string, TeleprotoEntity>
 
   /** Staged uploads, keyed by token. */
   uploads: Map<string, StagedUpload>
@@ -603,7 +603,6 @@ export class GramjsTransport {
     }
     this.client = new TelegramClient(new StringSession(stored), apiId, apiHash, {
       connectionRetries: 5,
-      useWSS: false,
       autoReconnect: true,
     })
     try {
@@ -723,9 +722,9 @@ export class GramjsTransport {
   // -- inbound ---------------------------------------------------------------------------------------------
 
   /**
-   * Handle one gramjs event envelope: `event.message` is the platform message.
+   * Handle one teleproto event envelope: `event.message` is the platform message.
    *
-   * @param event - the envelope gramjs hands to a listener.
+   * @param event - the envelope teleproto hands to a listener.
    * @returns resolves once the message is on the ring.
    */
   async handleEvent(event: { message?: Api.Message }): Promise<void> {
@@ -747,9 +746,9 @@ export class GramjsTransport {
   }
 
   /**
-   * The platform message JSON the decoder consumes, produced from a gramjs `Api.Message`.
+   * The platform message JSON the decoder consumes, produced from a teleproto `Api.Message`.
    *
-   * @param message - gramjs message.
+   * @param message - teleproto message.
    * @returns `{id, date, chat, sender, text, entities, media, replyToId?, threadId?}`
    */
   async describe(message: Api.Message): Promise<DescribedMessage> {
@@ -806,7 +805,7 @@ export class GramjsTransport {
   /**
    * Topic placement id of a forum message, when it has one.
    *
-   * @param message - gramjs message.
+   * @param message - teleproto message.
    * @returns the topic id, or undefined when the message is not placed in one.
    */
   #threadId(message: Api.Message): number | undefined {
@@ -820,7 +819,7 @@ export class GramjsTransport {
   /**
    * Media metadata, or null.
    *
-   * @param message - gramjs message.
+   * @param message - teleproto message.
    * @returns the media block, or null when the message carries none.
    */
   #media(message: Api.Message): DescribedMedia | null {
@@ -849,10 +848,10 @@ export class GramjsTransport {
   /**
    * Cached entity lookup; a failed lookup is `null`, never an exception.
    *
-   * @param peer - the peer whose entity is wanted; gramjs also accepts a bare sender id.
+   * @param peer - the peer whose entity is wanted; teleproto also accepts a bare sender id.
    * @returns the cached or fetched entity, or null.
    */
-  async #entity(peer: Api.TypeEntityLike | undefined | null): Promise<GramjsEntity | null> {
+  async #entity(peer: Api.TypeEntityLike | undefined | null): Promise<TeleprotoEntity | null> {
     if (peer === undefined || peer === null) return null
     // Key by the marked id: two different peers stringify to the same `[object Object]`.
     const key = String(peerId(peer) ?? peer)
@@ -908,7 +907,7 @@ export class GramjsTransport {
     if (staged !== null) {
       const caption = (body.html || body.text || '').slice(0, CAPTION_LIMIT)
       const sent = await this.#call(() => this.client!.sendFile(entity, {
-        // gramjs reads the staged bytes through `Uint8Array` only (`length` and `slice`), so a
+        // teleproto reads the staged bytes through `Uint8Array` only (`length` and `slice`), so a
         // plain byte view is what its `Buffer` parameter receives here.
         file: new CustomFile(staged.name ?? 'file.bin', staged.data.length, '', staged.data as Buffer),
         caption: caption || undefined,
@@ -1081,7 +1080,7 @@ export class GramjsTransport {
   async #sendDocument(body: { chatId: number; doc: Api.Document; caption?: string; replyTo?: number }): Promise<{ messageId: number }> {
     const peer = await this.#input(body.chatId)
     const doc = body.doc
-    // The call has always passed the document's own attributes along. gramjs declares no such
+    // The call has always passed the document's own attributes along. teleproto declares no such
     // field on `InputMediaDocument` and serializes only `id`, so the extra property changes
     // nothing on the wire; it is built apart so the literal stays assignable.
     const document = {
@@ -1163,7 +1162,7 @@ export class GramjsTransport {
     const row = ('documents' in set ? set.documents ?? [] : [])[body.index ?? 0]
     if (row === undefined) throw new TransportError('not_found', `贴纸包 ${body.shortName} 没有第 ${body.index ?? 0} 个贴纸`)
     const doc = asDocument(row)
-    // gramjs dispatches a bare document as well, but types only the media wrapper its dispatcher
+    // teleproto dispatches a bare document as well, but types only the media wrapper its dispatcher
     // unwraps again, so the file travels inside one.
     const data = await this.#call(() => this.client!.downloadMedia(new Api.MessageMediaDocument({ document: doc }), {}))
     if (!Buffer.isBuffer(data) || data.length === 0) {
@@ -1191,7 +1190,7 @@ export class GramjsTransport {
     const row = ('gifs' in saved ? saved.gifs ?? [] : [])[body.index ?? 0]
     if (row === undefined) throw new TransportError('not_found', `没有第 ${body.index ?? 0} 个收藏动图`)
     const doc = asDocument(row)
-    // See {@link stickerFile}: the file travels inside the media wrapper gramjs types.
+    // See {@link stickerFile}: the file travels inside the media wrapper teleproto types.
     const data = await this.#call(() => this.client!.downloadMedia(new Api.MessageMediaDocument({ document: doc }), {}))
     if (!Buffer.isBuffer(data) || data.length === 0) {
       throw new TransportError('platform_error', `第 ${body.index ?? 0} 个动图没有下载到内容`)
@@ -1474,7 +1473,7 @@ export class GramjsTransport {
   async forward(body: { fromChatId: number; toChatId: number; messageIds: number[] }): Promise<{ messageIds: number[] }> {
     const from = await this.#input(body.fromChatId)
     const to = await this.#input(body.toChatId)
-    // gramjs takes the target chat as its own argument; passing the peers as one object made the
+    // teleproto takes the target chat as its own argument; passing the peers as one object made the
     // call throw inside this library, which is why the two arguments are spelled out here.
     const sent = await this.#call(() => this.client!.forwardMessages(to, {
       fromPeer: from,
@@ -1727,7 +1726,8 @@ export class GramjsTransport {
       throw new TransportError('not_found', `消息 ${query.messageId} 没有媒体`)
     }
     const file = message.file
-    const chunks = this.client!.iterDownload({ file: message.media, requestSize: 512 * 1024 })
+    // teleproto takes the file positionally and reads the media off the message.
+    const chunks = this.client!.iterDownload(message, { requestSize: 512 * 1024 })
     const iterator = chunks[Symbol.asyncIterator]()
     const body = new ReadableStream({
       async pull(controller) {
@@ -1758,7 +1758,7 @@ export class GramjsTransport {
     try {
       return await operation()
     } catch (error) {
-      // gramjs raises `RPCError` instances that carry the platform's code, class name and wait
+      // teleproto raises `RPCError` instances that carry the platform's code, class name and wait
       // time; a thrown value of any other kind is read through the same optional fields.
       const failure = error as TelegramCallError
       const seconds = Number(failure?.seconds ?? failure?.errorMessage?.match?.(/FLOOD_WAIT_(\d+)/)?.[1] ?? 0)
@@ -1781,4 +1781,4 @@ export class GramjsTransport {
 }
 
 /** Exported for tests: the entity vocabulary the decoder consumes. */
-export { ENTITY_TYPES as GRAMJS_ENTITY_TYPES }
+export { ENTITY_TYPES as TELEPROTO_ENTITY_TYPES }
