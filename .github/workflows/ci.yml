@@ -30,6 +30,17 @@ jobs:
       - name: Test
         run: npm test
 
+      # A mirror in `resolved` is invisible to `npm ci` here but the release workflow's npm
+      # configuration refuses any host other than registry.npmjs.org, so catch it before a tag.
+      - name: Keep the lockfile on the public registry
+        run: |
+          foreign="$(grep -o 'https://registry\.[a-z0-9.-]*/' package-lock.json | sort -u | grep -v 'registry\.npmjs\.org' || true)"
+          if [ -n "$foreign" ]; then
+            echo "the lockfile resolves packages from a mirror:" >&2
+            echo "$foreign" >&2
+            exit 1
+          fi
+
       - name: Typecheck tests and scripts against the build
         run: npm run typecheck
 
