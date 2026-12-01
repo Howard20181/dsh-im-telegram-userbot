@@ -12,9 +12,9 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { TelegramClient, Api } from 'telegram'
-import { computeCheck } from 'telegram/Password.js'
-import { StringSession } from 'telegram/sessions/index.js'
+import { TelegramClient, Api } from 'teleproto'
+import { computeCheck } from 'teleproto/Password.js'
+import { StringSession } from 'teleproto/sessions'
 
 import { isCredentialService, type ServiceContext } from './credentials.ts'
 import type { LeveledLogger } from './log.ts'
@@ -209,7 +209,6 @@ export class LoginService {
     const session = new StringSession('')
     const client = new TelegramClient(session, this.config.apiId, this.config.apiHash, {
       connectionRetries: 3,
-      useWSS: false,
     })
     this.client = client
     this.pending = (async () => {
@@ -395,10 +394,9 @@ export class LoginService {
     this.phone = number
     this.state = 'starting'
     const session = new StringSession('')
-    const client = new TelegramClient(session, this.config.apiId, this.config.apiHash, {
-      connectionRetries: 3,
-      useWSS: false,
-    })
+      const client = new TelegramClient(session, this.config.apiId, this.config.apiHash, {
+        connectionRetries: 3,
+      })
     this.client = client
     this.pending = (async () => {
       try {

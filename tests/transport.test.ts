@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import type { Api, TelegramClient } from 'telegram'
+import type { Api, TelegramClient } from 'teleproto'
 
 import { GramjsTransport, TransportError, type TransportConfig } from '../lib/transport/gramjs.js'
 
