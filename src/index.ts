@@ -41,14 +41,14 @@ import type { TextPayload } from './mode.ts'
 import { registerAccount } from './account.ts'
 import type { AccountMe } from './account.ts'
 import { TransportError, createTransport } from './transport/index.ts'
-import type { TransportCredentials, TransportEvent, TransportStatus } from './transport/gramjs.ts'
+import type { TransportCredentials, TransportEvent, TransportStatus } from './transport/teleproto.ts'
 import { FileLogger } from './log.ts'
 import type { LeveledLogger } from './log.ts'
 
 export { Config } from './config.ts'
 export { createTextMode } from './mode.ts'
 export { present, registerAccount } from './account.ts'
-export { GramjsTransport, TransportError, createTransport } from './transport/index.ts'
+export { TeleprotoTransport, TransportError, createTransport } from './transport/index.ts'
 export { chatRef, contentOf, inboundMessage, messageIdOf, splitMessageId } from './decode.ts'
 
 // The credential seam publishes this on the plugin context; a standalone adapter listens for it
@@ -138,7 +138,7 @@ export class TelegramBot extends Adapter<ResolvedConfig, Record<string, BotMode>
   /** Username of the authorized account, used to recognise a `@mention` of itself. */
   selfUsername = ''
 
-  /** The MTProto transport: gramjs, running inside this process. */
+  /** The MTProto transport: teleproto, running inside this process. */
   transport: ReturnType<typeof createTransport>
 
   /** The file the operator can tail; also the profile logger's fallback sink. */

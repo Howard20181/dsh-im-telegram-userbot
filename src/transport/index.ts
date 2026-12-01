@@ -4,11 +4,11 @@
  * @module dsh-im-telegram-userbot/transport
  */
 
-export { GramjsTransport, TransportError } from './gramjs.ts'
+export { TeleprotoTransport, TransportError } from './teleproto.ts'
 
 import type { RowConfig } from '../config.ts'
-import type { TransportConfig, TransportContext } from './gramjs.ts'
-import { GramjsTransport } from './gramjs.ts'
+import type { TransportConfig, TransportContext } from './teleproto.ts'
+import { TeleprotoTransport } from './teleproto.ts'
 
 /**
  * Build the transport for this account.
@@ -17,6 +17,6 @@ import { GramjsTransport } from './gramjs.ts'
  * @param ctx - the fields the transport reads from the plugin context.
  * @returns the transport instance.
  */
-export function createTransport(config: RowConfig & TransportConfig, ctx: TransportContext): GramjsTransport {
-  return new GramjsTransport(config, ctx)
+export function createTransport(config: RowConfig & TransportConfig, ctx: TransportContext): TeleprotoTransport {
+  return new TeleprotoTransport(config, ctx)
 }

@@ -63,7 +63,7 @@ export interface DescribedMedia {
   duration?: number
 }
 
-/** One platform message as the transport describes it (`GramjsTransport.describe`). */
+/** One platform message as the transport describes it (`TeleprotoTransport.describe`). */
 export interface DescribedMessage {
   id: number
   chat: DescribedChat

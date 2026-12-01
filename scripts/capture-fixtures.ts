@@ -16,7 +16,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { GramjsTransport } from '../lib/transport/gramjs.js'
+import { TeleprotoTransport } from '../lib/transport/teleproto.js'
 import { resolveApiCredentialsForScript } from '../lib/credentials.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -56,7 +56,7 @@ assert.ok(Number.isFinite(config.apiId), 'api_id / api_hash 未配置：在插�
 assert.ok(Number.isFinite(chatId), 'chatId must be numeric')
 
 const logger = { info: console.log, warn: console.warn, error: console.error, debug: () => {} }
-const transport = new GramjsTransport(config, { logger })
+const transport = new TeleprotoTransport(config, { logger })
 try {
   const status = await transport.start()
   assert.ok(status.me !== null, status.error || 'the session is not authorized')
