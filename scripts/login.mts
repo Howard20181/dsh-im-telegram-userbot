@@ -5,8 +5,11 @@
  * adapter needs neither a daemon nor the terminal afterwards.
  *
  * Usage: node scripts/login.mjs [--to PATH] [--force]
- *   credentials: the DSH credential store (Plugins page), then DSH_TG_API_ID / DSH_TG_API_HASH,
- *   then the legacy state/telegram.env
+ *   credentials: DSH_TG_API_ID / DSH_TG_API_HASH when set, otherwise TG_API_ID / TG_API_HASH from
+ *   the DSH credential store; the Plugins page is the usual place to set that pair.
+ *
+ * The written file is a migration input: the plugin imports it into `TG_SESSIONS` on its next
+ * start and reads the credential store from then on.
  */
 
 import { createInterface } from 'node:readline/promises'
@@ -25,13 +28,12 @@ const toIndex = args.indexOf('--to')
 const to = resolve(toIndex >= 0 ? args[toIndex + 1] : join(ROOT, 'state', 'session.txt'))
 
 /**
- * Resolve `api_id` / `api_hash` the same way the plugin does: DSH credential store first, then the
- * environment, then the legacy dotenv.
+ * Resolve `api_id` / `api_hash` the same way the plugin does, minus the harness context.
  *
  * @returns {{ apiId: number, apiHash: string }} the credentials.
  */
 function credentials() {
-  const resolved = resolveApiCredentialsForScript({ projectDir: ROOT })
+  const resolved = resolveApiCredentialsForScript()
   if (!Number.isFinite(resolved.apiId) || typeof resolved.apiHash !== 'string') {
     throw new Error('缺少 api_id / api_hash：在插件页 Telegram 卡片点「设置 API 凭据」，或设 DSH_TG_API_ID / DSH_TG_API_HASH')
   }

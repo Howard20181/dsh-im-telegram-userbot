@@ -14,16 +14,21 @@ Telegram  ──MTProto──▶  src/transport/teleproto.ts  ──▶  Cordis 
 - 适配器只实现平台 hook（`sendPayload`、`upload`、`deletePart`、`classify`、`getMessage`、`members`、
   mode），mode 选择、降级评分、分片、重试、回执持久化都在 IM 内核里。
 - 传输层是 `src/transport/`：`teleproto.ts` 实现 `start/stop/status/events/send/upload/delete/messages/
-  message/members/media`，产出与 `decode.ts` 约定一致的平台 JSON。凭据变更的监听见 `index.ts`：一对值一改就重连，
-  账号切换对上层透明。
+  message/members/media`，产出与 `decode.ts` 约定一致的平台 JSON。凭据的监听见 `index.ts`：
+  `credentials/reference-updated` 一触发（`TG_API_ID`、`TG_API_HASH`、`TG_SESSIONS`、`TG_ACTIVE_ACCOUNT`
+  任一）就重连，账号切换对上层透明。
 
 ### 会话与凭据
 
-- 会话是 teleproto 的 `StringSession`，默认 `state/session.txt`。它解码器兼容 Telethon 的 352 字节布局，
-  因此现有 Telethon 会话可以用 `scripts/import-session.mjs` 直接迁移，无需重新登录。
-- `api_id` / `api_hash` 放在 `state/telegram.env`（`secretsFile`），不进 profile patch。
-- 多账号是「一份会话一个文件」：`state/accounts/<名字>.txt`，卡片上的「切换到 …」就是覆盖
-  `session.txt`，传输层重连后适配器换掉 `selfId`。
+- 会话是 teleproto 的 `StringSession`，存在 DSH 凭据存储的 `TG_SESSIONS` 里（JSON：
+  `{ "<账号标签>": "<StringSession>" }`），当前标签在 `TG_ACTIVE_ACCOUNT`。运行时只读这两处，没有文件回退。
+- 旧的 `state/session.txt` 与 `state/accounts/*.txt` 只用于一次性迁移：插件启动后第一次读账号列表时导入
+  `TG_SESSIONS`（已有标签跳过），之后这些文件可以删掉。`scripts/import-session.mjs` 把 Telethon 会话写成
+  这种文件（解码器兼容 Telethon 的 352 字节布局，无需重新登录）。
+- `api_id` / `api_hash` 在 DSH 凭据存储的 `TG_API_ID` / `TG_API_HASH`，不进 profile patch；行配置里的
+  `apiId` / `apiHash` 是显式钉住的覆盖。
+- 切换账号就是改 `TG_ACTIVE_ACCOUNT`（插件页卡片上的按钮），不是换文件；传输层收到凭据变更事件后重连，
+  适配器换掉 `selfId`。
 
 ### 登录页
 
@@ -31,7 +36,9 @@ Telegram  ──MTProto──▶  src/transport/teleproto.ts  ──▶  Cordis 
 
 - 页面默认显示二维码（`auth.exportLoginToken` → `tg://login?token=…`），手机扫码确认即可；
 - 备选手机号 → 验证码 →（两步验证）密码；
-- 登录用独立客户端，当前账号不受影响；成功后写 `state/accounts/<用户名>.txt`，服务器立刻关闭。
+- 登录用独立客户端，当前账号不受影响；成功后把会话写进 `TG_SESSIONS`（标签取 `@username`）并把
+  `TG_ACTIVE_ACCOUNT` 指过去，服务器立刻关闭。没有凭据服务的 profile 退化为写
+  `state/accounts/<名字>.txt`，由下次启动的导入收走。
 
 ## 2. 不变量
 
@@ -92,4 +99,5 @@ teleproto NewMessage ──event.message──▶ describe() ──▶ 事件环
 - **本账号在任何客户端的发言都不会入库**（见 2.2）。
 - **没有流式输出**：只实现 `final` 策略，`editPayload` / `streamDriver` 未实现。
 - **断线补洞**：teleproto 没有 Telethon 的 `catch_up`，长时间断线期间的消息不会补收。
-- **会话文件与 `api_hash` 等价于账号凭据**，已在 `.gitignore` 排除，切勿提交。
+- **会话串与 `api_hash` 等价于账号凭据**：会话串在 DSH 凭据存储（`TG_SESSIONS`）里，`api_hash` 也交给
+  凭据管理，切勿提交或贴进任何文件。
