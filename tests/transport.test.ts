@@ -526,3 +526,24 @@ test('pin and unpin go through UpdatePinnedMessage', async () => {
   await transport.pin({ chatId: -1000000001001, messageId: 9, unpin: true })
   assert.equal(applied[1].unpin, true)
 })
+
+test('marking read stops at the given message and needs one', async () => {
+  const reads: Array<{ entity: unknown; message: unknown; params: { maxId?: number } }> = []
+  const transport = transportWith({
+    markAsRead: async (entity, message, params) => {
+      reads.push({ entity, message, params })
+      return true
+    },
+  })
+  const result = await transport.markRead({ chatId: -1000000001001, maxId: 42 })
+  assert.equal(result.upTo, 42)
+  assert.equal(reads.length, 1)
+  // `markAsRead` treats an absent maxId as "everything"; the transport never sends that.
+  assert.equal(reads[0].params.maxId, 42)
+  assert.equal(reads[0].message, undefined)
+
+  for (const maxId of [0, -1, Number.NaN]) {
+    await assert.rejects(() => transport.markRead({ chatId: -1000000001001, maxId }), /正整数消息 ID/)
+  }
+  assert.equal(reads.length, 1)
+})
