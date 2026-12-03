@@ -6,17 +6,15 @@
  * {id, date, chat, sender, text, entities, media, replyToId, threadId}}`), so `decode.js`,
  * `mode.js` and every adapter hook stay unchanged.
  *
- * The session is a teleproto `StringSession` in `state/session.txt`. It can be produced by
- * `scripts/login.mjs`, or imported from an existing Telethon file by
- * `scripts/import-session.mjs` (teleproto' decoder accepts Telethon's session layout, so no
- * re-login is needed).
+ * The session is a teleproto `StringSession` held in the DSH credential store and resolved again
+ * for every connection. It can be produced by `scripts/login.mjs`, or imported from an existing
+ * Telethon file by `scripts/import-session.mjs` (teleproto's decoder accepts Telethon's session
+ * layout, so no re-login is needed).
  *
  * @module dsh-im-telegram-userbot/transport/teleproto
  */
 
 import { randomBytes } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import { watch, type FSWatcher } from 'node:fs'
 
 import { Api, TelegramClient } from 'teleproto'
 import { CustomFile } from 'teleproto/client/uploads'
@@ -304,19 +302,17 @@ export interface TransportLoginState {
 
 /** The credentials this transport connects with: the application pair plus a session. */
 export interface TransportCredentials extends ResolvedApiCredentials {
-  /** StringSession a resolver found; the configured file is the source when absent. */
+  /** StringSession a resolver found; absent when the resolver supplied none. */
   session?: string
 }
 
 /** Row configuration fields this transport reads. */
 export interface TransportConfig {
-  /** File holding the StringSession. */
-  sessionStringFile: string
   /** Telegram `api_id` pinned in the row. */
   apiId?: number
   /** Telegram `api_hash` pinned in the row. */
   apiHash?: string
-  /** Session text the row carries itself, which wins over the file. */
+  /** Session text the caller resolved itself; the plugin passes none and uses the resolver. */
   sessionValue?: string
   /** Event ring size. */
   eventBuffer?: number
@@ -491,13 +487,10 @@ export class TeleprotoTransport {
   /** The listener registered on the client, so `stop` can remove it. */
   handler: ((event: NewMessageEvent) => void) | null
 
-  /** Watcher on the session file: dropping in another session switches the account. */
-  watcher: FSWatcher | null
-
   /** Account-switch listeners. */
   listeners: Set<(status: TransportStatus) => void>
 
-  /** In-flight reconnect, so a burst of session-file events reconnects once. */
+  /** In-flight reconnect, so a burst of credential updates reconnects once. */
   reconnecting: Promise<TransportStatus> | null
 
   /** Credentials resolved for this connection attempt. */
@@ -517,14 +510,13 @@ export class TeleprotoTransport {
     this.entities = new Map()
     this.uploads = new Map()
     this.handler = null
-    this.watcher = null
     this.listeners = new Set()
     this.reconnecting = null
   }
 
   /**
    * Follow account switches: the handler receives the new session status whenever the
-   * session file changes and the transport reconnects with it.
+   * the stored session changes and the transport reconnects with it.
    *
    * @param listener - called after each successful switch.
    * @returns stops following.
@@ -577,27 +569,21 @@ export class TeleprotoTransport {
     const apiId = this.credentials?.apiId
     const apiHash = this.credentials?.apiHash
     if (typeof apiId !== 'number' || !Number.isFinite(apiId) || typeof apiHash !== 'string' || apiHash === '') {
-      this.error = '缺少 api_id / api_hash：在插件页 Telegram 卡片点「设置 API 凭据」填入'
+      this.error = '缺少 api_id / api_hash：在插件页本插件的行上点「配置」填入'
       this.ctx.logger.warn(`[telegram] ${this.error}`)
       return this.status()
     }
-    // A resolver may carry the session itself (the plugin reads it from the credential store);
-    // without one, the configured file is still the source, which is how the scripts use this
-    // transport directly.
-    let stored = typeof this.credentials?.session === 'string'
-      ? this.credentials.session.trim()
-      : (typeof this.config.sessionValue === 'string' ? this.config.sessionValue.trim() : '')
-    const path = this.config.sessionStringFile
+    // The session only ever comes from the credential store: the plugin resolves it through the
+    // resolver, and a script passes the value it read from the same document.
+    const stored = (typeof this.credentials?.session === 'string'
+      ? this.credentials.session
+      : (this.config.sessionValue ?? '')).trim()
     if (stored === '') {
-      try {
-        stored = (await readFile(path, 'utf8')).trim()
-      } catch {
-        this.error = `凭据里没有会话，也没有找到 ${path}：在插件页登录一个账号，或运行 scripts/login.mjs`
-        this.ctx.logger.warn(`[telegram] ${this.error}`)
-        return this.status()
-      }
+      this.error = '凭据里没有会话：在插件页的 Telegram 卡片登录一个账号'
+      this.ctx.logger.warn(`[telegram] ${this.error}`)
+      return this.status()
     }
-    if (stored === '') {
+    if (stored.length < 100) {
       this.error = '会话为空'
       return this.status()
     }
@@ -618,33 +604,20 @@ export class TeleprotoTransport {
     this.error = ''
     const me = this.#me()
     this.ctx.logger.info(`[telegram] connected as ${me?.id} (@${me?.username || '-'})`)
-    this.#watchSession()
     return this.status()
   }
 
-  /** Reconnect when the session file is replaced, so switching accounts needs no reload. */
-  #watchSession(): void {
-    if (this.watcher !== null) return
-    try {
-      this.watcher = watch(this.config.sessionStringFile, () => { void this.reconnect() })
-      this.watcher.on('error', () => { /* a missing file is reported by the next start */ })
-    } catch {
-      // The file cannot be watched here; switching then needs a reload, which the docs say.
-      this.watcher = null
-    }
-  }
-
   /**
-   * Re-read the session file and adopt whatever account it holds.
+   * Reconnect with the credential store's current values and adopt whatever account they name.
    *
    * @returns the status after the switch.
    */
   async reconnect(): Promise<TransportStatus> {
-    // Editor saves and file copies fire several events; one reconnect per burst is enough.
+    // One credential update can arrive from several listeners; one reconnect per burst is enough.
     this.reconnecting ??= (async (): Promise<TransportStatus> => {
       await new Promise(resolve => setTimeout(resolve, 500))
       const previous = this.me === null ? '' : String(num(this.me.id))
-      this.ctx.logger.info('[telegram] the session file changed; reconnecting')
+      this.ctx.logger.info('[telegram] credentials changed; reconnecting')
       await this.stop()
       const status = await this.start()
       const current = status.me === null ? '' : String(status.me.id)
@@ -665,10 +638,6 @@ export class TeleprotoTransport {
 
   /** Drop the client and its handler. */
   async stop(): Promise<void> {
-    if (this.watcher !== null) {
-      this.watcher.close()
-      this.watcher = null
-    }
     const client = this.client
     this.client = null
     this.me = null
@@ -685,7 +654,7 @@ export class TeleprotoTransport {
     return { me: this.#me(), error: this.error, authorized: this.me !== null }
   }
 
-  /** No browser page in this transport: the session file is the authorization. */
+  /** No browser page in this transport: the stored session is the authorization. */
   loginUrl(): null {
     return null
   }

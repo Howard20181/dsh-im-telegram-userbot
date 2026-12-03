@@ -31,7 +31,7 @@ test('missing API credentials are reported as a note, not as a second button', (
   assert.match(display.notes.map(note => note.text.zh).join(' '), /点「配置」/)
 })
 
-test('a connected account reports who it is and the active session file', () => {
+test('a connected account reports who it is and the active account', () => {
   const display = present({
     account: account(
       { id: 42, name: 'Alice', username: 'alice' },

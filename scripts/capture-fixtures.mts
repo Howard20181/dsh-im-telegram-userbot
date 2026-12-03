@@ -12,12 +12,13 @@
  */
 
 import assert from 'node:assert/strict'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { TeleprotoTransport } from '../lib/transport/teleproto.js'
 import { resolveApiCredentialsForScript } from '../lib/credentials.js'
+import { resolveSessionForScript } from '../lib/sessions.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
@@ -27,27 +28,12 @@ const chatId = Number(chatFlag >= 0 ? args[chatFlag + 1] : '-1001234567890')
 const limit = Number(limitFlag >= 0 ? args[limitFlag + 1] : 20)
 
 /** Read `KEY=VALUE` lines without printing the values. */
-async function readDotenv(path) {
-  const values: Record<string, string> = {}
-  const text = await readFile(path, 'utf8').catch(() => '')
-  for (const line of text.split('\n')) {
-    const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s*$/.exec(line)
-    if (match) values[match[1]] = match[2].replace(/^["']|["']$/g, '')
-  }
-  return values
-}
-
-const dotenv: Record<string, string> = process.env.DSH_TG_ENV_FILE === undefined
-  ? {}
-  : await readDotenv(process.env.DSH_TG_ENV_FILE)
-const resolvedApi = process.env.DSH_TG_ENV_FILE === undefined
-  ? resolveApiCredentialsForScript({ projectDir: ROOT })
-  : { apiId: Number(dotenv.TG_API_ID), apiHash: dotenv.TG_API_HASH, source: 'dotenv' }
+const resolvedApi = resolveApiCredentialsForScript()
 const config = {
   account: 'fixture',
-  sessionStringFile: join(ROOT, 'state', 'session.txt'),
   apiId: process.env.DSH_TG_API_ID === undefined ? resolvedApi.apiId : Number(process.env.DSH_TG_API_ID),
   apiHash: process.env.DSH_TG_API_HASH ?? resolvedApi.apiHash,
+  sessionValue: resolveSessionForScript().session,
   projectDir: ROOT,
   pollTimeoutMs: 5000,
   eventBuffer: 100,

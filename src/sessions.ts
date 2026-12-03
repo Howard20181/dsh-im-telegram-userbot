@@ -93,7 +93,12 @@ export function formatSessions(sessions: Record<string, string>): string {
 /** Read one reference through the mounted credential service, or undefined. */
 async function readRef(ctx: ServiceContext | undefined, ref: string): Promise<string | undefined> {
   const credentials = credentialService(ctx)
-  if (credentials === undefined) return undefined
+  // Without a service (a script, a smoke test) the environment is the only source; a mounted
+  // service is authoritative and layers the environment itself.
+  if (credentials === undefined) {
+    const ambient = process.env[ref]
+    return ambient === undefined || ambient === '' ? undefined : ambient
+  }
   const resolved = await credentials.resolve(ref)
   return resolved?.value
 }
@@ -108,8 +113,8 @@ async function writeRef(ctx: ServiceContext | undefined, ref: string, value: str
 /**
  * Resolve the active session for a command-line script, which has no plugin context.
  *
- * Reads the same two references out of the DSH credential document, then falls back to the legacy
- * `state/session.txt` so a script keeps working on an installation that has not migrated yet.
+ * Reads the same two references out of the DSH credential document, so a script sees the same
+ * account the plugin does.
  *
  * @param options - locations.
  * @returns the session and where it came from.
@@ -133,12 +138,6 @@ export function resolveSessionForScript(
       ? stored
       : (sessions.default !== undefined ? 'default' : labels[0])
     return { session: sessions[account], account, source: 'dsh-credentials' }
-  }
-  try {
-    const single = readFileSync(join(options.projectDir ?? process.cwd(), 'state', 'session.txt'), 'utf8').trim()
-    if (single.length >= MIN_SESSION_LENGTH) return { session: single, account: 'default', source: 'file' }
-  } catch {
-    // No file either: the caller reports the missing session.
   }
   return { session: '', account: '', source: 'none' }
 }
