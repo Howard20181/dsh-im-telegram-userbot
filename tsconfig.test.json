@@ -7,7 +7,7 @@
   },
   "include": [
     "tests/**/*.ts",
-    "scripts/**/*.ts"
+    "scripts/**/*.mts"
   ],
   "exclude": [
     "lib",

@@ -1,6 +1,6 @@
 {
   "name": "dsh-im-telegram-userbot",
-  "version": "0.20.0",
+  "version": "0.20.1",
   "description": "Telegram MTProto userbot adapter for DeepSeek Harness's IM connector (@deepseek-ai/dsh-im)",
   "license": "MIT",
   "repository": {
@@ -71,7 +71,7 @@
     "typescript": "^6.0.3"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.scripts.json",
     "prepack": "npm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "test": "npm run build && node --test \"tests/*.test.ts\""
