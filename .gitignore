@@ -3,6 +3,8 @@ __pycache__/
 *.pyc
 
 # tsc 产物；客户端 bundle 是手写的，单独入库
+scripts/*.mjs
+scripts/*.mjs.map
 lib/**/*.js
 lib/**/*.js.map
 lib/**/*.d.ts

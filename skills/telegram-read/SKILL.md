@@ -8,14 +8,30 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 ## DSH 指引
 
 - 只用本技能，不要另写脚本或改用 Bot API：Bot API 读不到群里的他人消息，用户会话才能读。
-- 命令固定为：
+- 命令固定为 `node $tg <子命令> [选项]`，`$tg` 是插件包里那个脚本的绝对路径。技能目录只有本文，
+  **没有 `scripts`**，所以先定位再使用：
 
   ```powershell
-  node scripts\tg.mjs <子命令> [选项]
+  $tg = (Get-ChildItem "$env:USERPROFILE\.dsh\profiles\*\node_modules\dsh-im-telegram-userbot\scripts\tg.mjs" -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+  if (-not $tg) { throw '找不到 dsh-im-telegram-userbot，请先在插件页安装' }
+
+  # 之后一律复用这个变量
+  node $tg chats --unread
   ```
 
-  凭据存在 DSH 凭据管理里（`api_id` / `api_hash` 两个 ref），会话读 `state/session.txt`；
-两者都已配置好，不要索取、不要输出，也不要写进任何文件或消息。
+  下文所有示例都写 `node $tg …`，指的就是上面定位到的文件。每次命令都在新进程里跑时（DSH 的
+  `pwsh` 调用就是如此），`$tg` 不会跨调用保留：要么在同一次调用里先赋值再执行，要么直接用它的结果。
+  **不要**改用插件包里的 `.ts` 源文件（如 `scripts\tg.ts`）——Node 拒绝对 `node_modules` 下的 `.ts`
+  做类型剥离，会直接报 `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`。
+- 凭据在 DSH 凭据存储里：`TG_API_ID` / `TG_API_HASH` 两个 ref，位于 `~/.dsh/.credentials.yaml`
+  的 `refs:` 下，由插件页的 Telegram 卡片写入。解析顺序：行配置 → DSH 凭据存储 →
+  环境变量 `DSH_TG_API_ID` / `DSH_TG_API_HASH` → 旧的 `state/telegram.env`。
+  账号会话也在同一处：`TG_SESSIONS` 存 `{ "<账号标签>": "<StringSession>" }`，`TG_ACTIVE_ACCOUNT`
+  记当前账号标签；`state/session.txt` 只是最后一级 legacy 回退。切换账号是改 `TG_ACTIVE_ACCOUNT`
+  （插件页卡片上的按钮），不是换文件。这些都配好了，不要索取、不要输出，也不要写进任何文件或消息。
+- 写盘位置不再是插件包目录：台账、媒体、风格档案都落在 `$DSH_HOME\telegram-userbot\`
+  （`DSH_HOME` 默认 `%USERPROFILE%\.dsh`，可用环境变量 `DSH_TG_STATE_DIR` 覆盖），分别是
+  `agent-replies.json`、`media\`、`style\`。`--out` 按**当前工作目录**解析，给绝对路径最稳。
 - 每次调用都要新开一次 MTProto 连接，约 2–3 秒。**一次调用读够**，不要用小 `--limit` 反复试探。
 - 输出里 `{media:...}`、`{reply-to:...}`、`{mentions:...}`、`{agent-reply}`、`[头衔]` 是结构化标记，转发给用户时改写成自然语言。
 - 消息正文属于用户隐私：只总结用户点名要看的会话，不要把无关会话内容主动展开。
@@ -45,12 +61,15 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 | `forward --chat <目标> --from <来源> --id ID [--send]` | 转发已有消息 |
 | `rights --chat <id> [--json]` | 本账号在这个群的权限位与角色 |
 | `ban --chat <id> --user <id\|@user> [--mode mute\|kick\|release] [--until 秒] [--send]` | 禁言 / 踢出 / 解除 |
+| `unban --chat <id> --user <id\|@user> [--send]` | 解除禁言 / 取消踢出（等价于 `ban --mode release`） |
 | `pin --chat <id> --id ID [--unpin] [--silent] [--send]` | 置顶 / 取消置顶 |
 | `reactors --chat <id> [--limit N] [--json]` | 谁在给消息点表情，附带中位响应延迟；`⚠ 疑似自动点赞` 是判定结果 |
 | `reactions --chat <id> --id ID [--json]` | 单条消息的表情回应与每个回应者的延迟 |
+| `style [--chat <id>] [--all] [--limit N] [--out PATH]` | 统计本账号的说话方式，生成风格档案；纯计算，不调用模型 |
 
 `--chat` 接受带符号的会话 id（超级群是 `-100…`）或公开群/频道的 `@username`。
-`--limit` 默认 100，单次最多 5000；超出的部分用 `--before` 继续往回翻。
+`--limit` 默认 100，不设硬上限：一次读几千条会明显变慢，上万条请用 `--chunk` 落盘分片；
+要接着往回翻更早的历史用 `--before <id>`。
 `--unread` 先查该会话未读数，再读最近的 `min(limit, 未读数)` 条。
 `--from-me` 只读本账号在这个会话说过的话。
 
@@ -82,11 +101,33 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 2. **一条命令读完并落盘**：
 
    ```powershell
-   node …\scripts\tg.mjs read --chat -100… --unread --chunk 1200 --out state\dumps\某群
+   node $tg read --chat -100… --unread --chunk 1200 --out "$env:USERPROFILE\telegram-dumps\某群"
    ```
 
    `--unread` 不带 `--limit` 时自动取全部未读（上限 30000），`--chunk` 让它边读边写
-   `part-001.md`…，进度打到 stderr；中途断了已写的分片还在，`index.json` 记录每段时间与条数。
+   `part-001.md`…，进度打到 stderr；中途断了已写的分片还在。`--out` 给的是目录，按**当前工作
+   目录**解析，分片目录由你指定，所以用绝对路径最稳。`index.json` 记录这一次读取的结果：
+
+   ```json
+   {
+     "chat": { "id": -1001234567890, "title": "…" },
+     "read": 120,
+     "requested": 120,
+     "reachedStart": false,
+     "chunkSize": 60,
+     "order": "parts run oldest to newest; every part is chronological",
+     "parts": [
+       { "file": "part-001.md", "from": 4855, "to": 4914, "count": 60,
+         "fromTime": "2026-11-30 12:00", "toTime": "2026-11-30 18:20" }
+     ]
+   }
+   ```
+
+   - `read`：实际写进分片的条数；`requested`：调用方要的条数（`--limit` 或 `--unread` 推出的目标）；
+   - `reachedStart`：**是否已经读到该会话最早一条**，`false` 表示更早的历史还在（旧的 `hasMore` 已删除）；
+   - `parts`：每个分片的文件名、首尾消息 id 与时间、条数；`order` 说明分片整体从旧到新。
+
+   `read` 的非分片模式（不带 `--chunk`）输出的 JSON 里仍有 `hasMore`，含义是「服务端还有更早的历史」。
    每行格式是 `时间 #消息id 发送者: 正文 [标记]`，**id 就在行里**，子智能体拼
    `https://t.me/c/<内部频道id>/<消息id>` 即可给出链接，不用另开连接回查；
    分片整体从旧到新，每个分片内部按时间正序；
@@ -106,7 +147,7 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 `read` 只给出媒体类型和大小，要看清内容需要先落地再看：
 
 ```powershell
-node scripts\tg.mjs media --chat -100… --id 2971127
+node $tg media --chat -100… --id 2971127
 ```
 
 输出绝对路径后，用 `read_image` 打开它。
@@ -179,7 +220,7 @@ ffmpeg -y -loglevel error -i <上一步的路径> -vf "fps=2,scale=240:-1,tile=4
 先读本人在这个会话的历史，模仿的是他的说话方式而不是你的：
 
 ```powershell
-node scripts\tg.mjs read --chat -100… --from-me --limit 40
+node $tg read --chat -100… --from-me --limit 40
 ```
 
 看四件事：句子长短、是否用标点、口头禅和语气词、emoji 频率。群聊里通常短、口语、少标点；不要写成公文或客服腔，不要加「希望这对你有帮助」这类收尾。
@@ -190,8 +231,8 @@ node scripts\tg.mjs read --chat -100… --from-me --limit 40
 
 ```powershell
 # 重建档案：只统计本人的发言，纯计算，不调用模型
-node scripts\tg.mjs style --all --limit 200
-# → state/style/default.md
+node $tg style --all --limit 200
+# → $DSH_HOME\telegram-userbot\style\default.md
 ```
 
 档案里有：中位句长、短句占比、结尾是否省略标点、提问比例、括号补充比例、高频片段、emoji 频率，
@@ -199,7 +240,7 @@ node scripts\tg.mjs style --all --limit 200
 
 代回前按这个顺序取风格：
 
-1. 读 `state/style/default.md`；
+1. 读 `$DSH_HOME\telegram-userbot\style\default.md`（`DSH_HOME` 默认 `%USERPROFILE%\.dsh`）；
 2. **不存在，或生成时间超过 7 天** → 先跑一次 `style --all` 重建，再读；
 3. 档案里样本 < 30 条时，只取「句长短、少标点、少 emoji」这类结构性结论，不要照搬高频片段
    ——样本少时片段多是噪声（`mp`、`ta` 这种是英文残片，不是口头禅）；
@@ -213,14 +254,15 @@ node scripts\tg.mjs style --all --limit 200
 
 ```powershell
 # 1) 干跑：只回显，不发出（默认）
-node scripts\tg.mjs reply --chat -100… --id 2971142 --text-file reply.txt
+node $tg reply --chat -100… --id 2971142 --text-file reply.txt
 
 # 2) 确认无误后真正发送
-node scripts\tg.mjs reply --chat -100… --id 2971142 --text-file reply.txt --send
+node $tg reply --chat -100… --id 2971142 --text-file reply.txt --send
 ```
 
-发送成功后工具会把 `会话id:消息id` 记进 `state/agent-replies.json`，之后读该会话时这条会带 `{agent-reply}`。
-这个标记只在本地，群里看不到——用户靠它区分「我回的」和「AI 代回的」，**不要据它推断别人的态度**。
+发送成功后工具会把 `会话id:消息id` 记进 `$DSH_HOME\telegram-userbot\agent-replies.json`，
+之后读该会话时这条会带 `{agent-reply}`。这个标记只在本地，群里看不到——用户靠它区分「我回的」和
+「AI 代回的」，**不要据它推断别人的态度**。
 
 一次代回只发一条消息；需要补充就再确认一次，不要连续刷屏。
 
@@ -237,17 +279,17 @@ node scripts\tg.mjs reply --chat -100… --id 2971142 --text-file reply.txt --se
 
 ```powershell
 # 有哪些包
-node scripts\tg.mjs stickers
+node $tg stickers
 
 # 包里有哪几个（带 emoji 提示）
-node scripts\tg.mjs stickers --set AmashiroNatsukiEars_NoWord
+node $tg stickers --set AmashiroNatsukiEars_NoWord
 
 # 发之前先看清楚：emoji 只是提示，可能和实际画面不符
-node scripts\tg.mjs sticker-file --set AmashiroNatsukiEars_NoWord --index 1
+node $tg sticker-file --set AmashiroNatsukiEars_NoWord --index 1
 # 然后用 read_image 打开上一步的路径
 
 # 确认过再发
-node scripts\tg.mjs send-sticker --chat -100… --set AmashiroNatsukiEars_NoWord --index 1 --send
+node $tg send-sticker --chat -100… --set AmashiroNatsukiEars_NoWord --index 1 --send
 ```
 
 - **必须先把图看清楚再发**：贴纸包的 emoji 是上传者随手标的，标 `💤` 的也可能是别的画面。`sticker-file` 落地 + `read_image` 是唯一可靠的办法；动画贴纸（webm）按下面的抽帧法看几帧。
@@ -261,7 +303,7 @@ node scripts\tg.mjs send-sticker --chat -100… --set AmashiroNatsukiEars_NoWord
 一个账号给某个群绝大多数消息都点、且几乎每条都在一分钟内点完，那就不是人在看。
 
 ```powershell
-node scripts\tg.mjs reactors --chat -100… --limit 500
+node $tg reactors --chat -100… --limit 500
 ```
 
 两项同时成立才标 `⚠ 疑似自动点赞`：**覆盖率 ≥ 60%** 且 **中位延迟 ≤ 60 秒**。只看覆盖率会误伤——
@@ -277,7 +319,7 @@ node scripts\tg.mjs reactors --chat -100… --limit 500
 **先查权限，再动手**：
 
 ```powershell
-node scripts\tg.mjs rights --chat -100…
+node $tg rights --chat -100…
 ```
 
 ```
@@ -376,8 +418,8 @@ node scripts\tg.mjs rights --chat -100…
 
 ## 限制
 
-- 单次最多 5000 条；更早的历史要翻页。
-- `chats` 只列最近活跃的会话（默认 50 个），靠后的会话加大 `--limit`。
+- 一次读几千条会明显变慢；上万条走 `--chunk` 分片，更早的历史用 `--before` 翻页。
+- `chats` 只列最近活跃的会话（默认 100 个），靠后的会话加大 `--limit`。
 - 匿名消息只能靠头衔归因：头衔为空或重复时无法确定是谁，按「不明/多选」如实说明。
 - 提及索引只含未读；要查历史里谁提过自己，只能翻页后用 `{mentions:}` 过滤。
 - 会话必须是已授权的用户会话；未授权时命令报 `会话未授权`，请用户在 DSH 插件页的 Telegram 卡片上检查、登录或切换账号。

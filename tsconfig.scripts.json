@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "scripts",
+    "outDir": "scripts",
+    "declaration": false,
+    "sourceMap": false,
+    "strict": false
+  },
+  "include": [
+    "scripts/**/*.mts"
+  ],
+  "exclude": []
+}
