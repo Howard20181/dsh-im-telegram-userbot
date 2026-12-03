@@ -278,6 +278,15 @@ node scripts\tg.mjs reply --chat -1001232474711 --id 4888 --text-file reply.txt 
 （`DSH_TG_STATE_DIR` 可改目录），之后读该会话时这条带
 `{agent-reply}`。标记只在本地，群里看不到——用来区分「本人回的」和「代回的」。
 
+清理未读时，已读位置可以只推进到某一条，后面更新的消息仍然是未读：
+
+```powershell
+node scripts\tg.mjs mark-read --chat -1001232474711 --id 4888          # 干跑，只打印会推到哪
+node scripts\tg.mjs mark-read --chat -1001232474711 --id 4888 --send   # 真正执行
+```
+
+`--id` 必填：底层是 `readHistory(max_id)`，传空或 0 就等于「整群标已读」，所以这个命令不提供那种形式。
+
 ### 「聊天回复」模式（agent preset）
 
 `presets/chat-reply.patch.yml` 把上面这套流程固化成 DSH 的一个可选模式：基于 shipped 的
