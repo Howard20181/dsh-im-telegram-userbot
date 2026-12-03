@@ -49,5 +49,11 @@ jobs:
       - name: Check the client bundle parses
         run: node --check lib/client.js
 
+      # SKILL.md tells the agent to run `scripts/tg.mjs` out of the installed package, so the build
+      # must keep producing it; shipping only the `.mts` source made that path dead.
+      - name: Check the documented entry point is built
+        run: |
+          for script in scripts/*.mjs; do node --check "$script"; done
+
       - name: Confirm the published file set is intact
         run: npm pack --dry-run
