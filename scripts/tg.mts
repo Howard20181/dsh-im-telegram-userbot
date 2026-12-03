@@ -32,10 +32,9 @@
  *   node scripts/tg.mjs reactions --chat <id|@username> --id ID [--json]
  *   node scripts/tg.mjs style [--chat <id|@username>] [--all] [--limit N] [--out PATH]
  *
- * Credentials resolve in this order: the DSH credential store (`TG_API_ID` / `TG_API_HASH` in
- * `~/.dsh/.credentials.yaml`), then `DSH_TG_API_ID` / `DSH_TG_API_HASH`, then `state/telegram.env`
- * (or `DSH_TG_ENV_FILE`). Session: `TG_SESSIONS` / `TG_ACTIVE_ACCOUNT` in the same store, then
- * `state/session.txt` (or `DSH_TG_SESSION_FILE`) for installations that never migrated.
+ * Credentials come from `DSH_TG_API_ID` / `DSH_TG_API_HASH` when set, otherwise from
+ * `TG_API_ID` / `TG_API_HASH` in `~/.dsh/.credentials.yaml`. The session is `TG_SESSIONS` /
+ * `TG_ACTIVE_ACCOUNT` in that same document; nothing is read from `state/`.
  *
  * Writes (reply ledger, media, style profiles) go to `$DSH_HOME/telegram-userbot` — or
  * `DSH_TG_STATE_DIR` — never into the package directory. `--out` resolves against the current
@@ -69,17 +68,6 @@ const COMMANDS = [
   'ban', 'unban', 'pin', 'reactors', 'reactions', 'stickers', 'gifs', 'sticker-file', 'gif-file',
   'send', 'reply', 'edit', 'delete', 'forward', 'send-sticker', 'send-gif',
 ] as const
-
-/** Read `KEY=VALUE` lines without printing the values. */
-async function readDotenv(path) {
-  const values: Record<string, string> = {}
-  const text = await readFile(path, 'utf8').catch(() => '')
-  for (const line of text.split('\n')) {
-    const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s*$/.exec(line)
-    if (match) values[match[1]] = match[2].replace(/^["']|["']$/g, '')
-  }
-  return values
-}
 
 /** Replies this tool sent, so a later read can tell them apart from the account owner's own. */
 const LEDGER = join(STATE_DIR, 'agent-replies.json')
@@ -157,21 +145,14 @@ const limit = Number(flag('limit', 100))
 const chatArg = flag('chat', undefined)
 const idArg = flag('id', undefined)
 
-const dotenvPath = process.env.DSH_TG_ENV_FILE ?? join(ROOT, 'state', 'telegram.env')
-const dotenv = await readDotenv(dotenvPath)
-// Same sources the plugin uses, minus the harness context: DSH credential store, then environment,
-// then the legacy dotenv. `DSH_TG_ENV_FILE` pins a specific dotenv when one is being migrated.
-const resolved = resolveApiCredentialsForScript({
-  projectDir: ROOT,
-  ...(process.env.DSH_TG_ENV_FILE === undefined ? {} : { env: { ...process.env, TG_API_ID: dotenv.TG_API_ID, TG_API_HASH: dotenv.TG_API_HASH } }),
-})
+// Same document the plugin reads, without the harness context: the environment wins when it names
+// a pair (CI), otherwise the DSH credential store answers.
+const resolved = resolveApiCredentialsForScript()
 const config = {
   account: 'read',
   apiId: process.env.DSH_TG_API_ID === undefined ? resolved.apiId : Number(process.env.DSH_TG_API_ID),
   apiHash: process.env.DSH_TG_API_HASH ?? resolved.apiHash,
-  sessionStringFile: process.env.DSH_TG_SESSION_FILE ?? join(ROOT, 'state', 'session.txt'),
-  // The credential store is the source of truth; the file is the fallback inside the resolver.
-  sessionValue: resolveSessionForScript({ projectDir: ROOT }).session,
+  sessionValue: resolveSessionForScript().session,
   projectDir: ROOT,
   eventBuffer: 10,
 }

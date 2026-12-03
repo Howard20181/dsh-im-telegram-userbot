@@ -21,14 +21,16 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 
   下文所有示例都写 `node $tg …`，指的就是上面定位到的文件。每次命令都在新进程里跑时（DSH 的
   `pwsh` 调用就是如此），`$tg` 不会跨调用保留：要么在同一次调用里先赋值再执行，要么直接用它的结果。
-  **不要**改用插件包里的 `.ts` 源文件（如 `scripts\tg.ts`）——Node 拒绝对 `node_modules` 下的 `.ts`
+  **不要**改用插件包里的源码（如 `scripts\tg.mts`）——Node 拒绝对 `node_modules` 下的 `.ts` / `.mts`
   做类型剥离，会直接报 `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`。
 - 凭据在 DSH 凭据存储里：`TG_API_ID` / `TG_API_HASH` 两个 ref，位于 `~/.dsh/.credentials.yaml`
-  的 `refs:` 下，由插件页的 Telegram 卡片写入。解析顺序：行配置 → DSH 凭据存储 →
-  环境变量 `DSH_TG_API_ID` / `DSH_TG_API_HASH` → 旧的 `state/telegram.env`。
-  账号会话也在同一处：`TG_SESSIONS` 存 `{ "<账号标签>": "<StringSession>" }`，`TG_ACTIVE_ACCOUNT`
-  记当前账号标签；`state/session.txt` 只是最后一级 legacy 回退。切换账号是改 `TG_ACTIVE_ACCOUNT`
-  （插件页卡片上的按钮），不是换文件。这些都配好了，不要索取、不要输出，也不要写进任何文件或消息。
+  的 `refs:` 下，由插件页的 Telegram 卡片写入。`node $tg` 不在 harness 里跑，读的顺序是
+  环境变量 `DSH_TG_API_ID` / `DSH_TG_API_HASH` → 凭据存储里的同一对 ref；行配置里的
+  `apiId` / `apiHash` 只对插件生效。
+- 账号会话也只在同一处：`TG_SESSIONS` 存 `{ "<账号标签>": "<StringSession>" }`，`TG_ACTIVE_ACCOUNT`
+  记当前账号标签。运行时没有文件回退：`state/session.txt`、`state/accounts/*.txt` 只在插件启动时
+  被导入一次。切换账号是改 `TG_ACTIVE_ACCOUNT`（插件页卡片上的按钮），不是换文件。这些都配好了，
+  不要索取、不要输出，也不要写进任何文件或消息。
 - 写盘位置不再是插件包目录：台账、媒体、风格档案都落在 `$DSH_HOME\telegram-userbot\`
   （`DSH_HOME` 默认 `%USERPROFILE%\.dsh`，可用环境变量 `DSH_TG_STATE_DIR` 覆盖），分别是
   `agent-replies.json`、`media\`、`style\`。`--out` 按**当前工作目录**解析，给绝对路径最稳。

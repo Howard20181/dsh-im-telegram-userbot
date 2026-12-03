@@ -10,12 +10,13 @@
  * Usage:
  *   node scripts/smoke-adapter.mjs [--chat -1001234567890] [--keep]
  *
- * Environment: `DSH_TG_API_ID`, `DSH_TG_API_HASH` (or `DSH_TG_ENV_FILE` pointing at a dotenv
- * file holding `TG_API_ID` / `TG_API_HASH`).
+ * Credentials and the session come from the DSH credential store; `DSH_TG_API_ID` /
+ * `DSH_TG_API_HASH` override the pair, and `TG_*` variables in the environment override the rest.
  */
 
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -24,20 +25,23 @@ import Http from '@deepseek-ai/cordis-plugin-http'
 import Satori, { Status, h } from '@deepseek-ai/cordis-plugin-im-core'
 
 import TelegramBot from '../lib/index.js'
-import { resolveApiCredentialsForScript } from '../lib/credentials.js'
+import { parseCredentialRefs, resolveApiCredentialsForScript } from '../lib/credentials.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const DEFAULT_CHAT = '-1001234567890'
 
-/** Read `KEY=VALUE` lines without printing the values. */
-async function readDotenv(path) {
-  const values: Record<string, string> = {}
-  const text = await readFile(path, 'utf8').catch(() => '')
-  for (const line of text.split('\n')) {
-    const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s*$/.exec(line)
-    if (match) values[match[1]] = match[2].replace(/^["']|["']$/g, '')
+// A bare Cordis context mounts no credential service, so the document's values reach the adapter
+// through the environment the store itself would layer.
+const credentialRefs = (() => {
+  const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
+  try {
+    return parseCredentialRefs(readFileSync(join(home, '.credentials.yaml'), 'utf8'))
+  } catch {
+    return {}
   }
-  return values
+})()
+for (const ref of ['TG_API_ID', 'TG_API_HASH', 'TG_SESSIONS', 'TG_ACTIVE_ACCOUNT']) {
+  if (process.env[ref] === undefined && credentialRefs[ref] !== undefined) process.env[ref] = credentialRefs[ref]
 }
 
 /** A 1×1 PNG, so the image path needs no network and no `file:` support. */
@@ -62,22 +66,16 @@ const chatFlag = args.indexOf('--chat')
 const chatId = chatFlag >= 0 ? String(args[chatFlag + 1]) : DEFAULT_CHAT
 const keep = args.includes('--keep')
 
-const dotenv: Record<string, string> = process.env.DSH_TG_ENV_FILE === undefined
-  ? {}
-  : await readDotenv(process.env.DSH_TG_ENV_FILE)
-const resolvedApi = process.env.DSH_TG_ENV_FILE === undefined
-  ? resolveApiCredentialsForScript({ projectDir: ROOT })
-  : { apiId: Number(dotenv.TG_API_ID), apiHash: dotenv.TG_API_HASH, source: 'dotenv' }
+const resolvedApi = resolveApiCredentialsForScript()
 const config = {
   account: process.env.DSH_TG_ACCOUNT ?? 'default',
-  sessionStringFile: join(ROOT, 'state', 'session.txt'),
   apiId: process.env.DSH_TG_API_ID === undefined ? resolvedApi.apiId : Number(process.env.DSH_TG_API_ID),
   apiHash: process.env.DSH_TG_API_HASH ?? resolvedApi.apiHash,
   logFile: join(ROOT, 'logs', 'smoke-adapter.log'),
   pollTimeoutMs: 5000,
   debug: true,
 }
-assert.ok(Number.isFinite(config.apiId), 'api_id / api_hash 未配置：在插件页 Telegram 卡片设置，或设 DSH_TG_API_ID / DSH_TG_API_HASH')
+assert.ok(Number.isFinite(config.apiId), 'api_id / api_hash 未配置：在插件页本插件的行上点「配置」，或设 DSH_TG_API_ID / DSH_TG_API_HASH')
 
 const ctx = new Context()
 const created = []

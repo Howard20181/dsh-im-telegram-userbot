@@ -13,19 +13,14 @@ import z from '@deepseek-ai/schemastery'
 export const Config = z.object({
   /** Stable account label of `bot.id` (`telegram:<account>`); it is the value `sources[].bot` matches. */
   account: z.string().default('default'),
-  /** File holding the StringSession produced by `scripts/login.mjs` or `scripts/import-session.mjs`. */
-  sessionStringFile: z.string(),
-  /**
-   * Deprecated dotenv file holding `TG_API_ID` / `TG_API_HASH`, read only after the DSH credential
-   * store and the environment. Kept so installations that predate the credential store keep working;
-   * new setups set the pair on the Plugins page.
-   */
-  secretsFile: z.string(),
   /** Telegram `api_id`, pinned in the row; wins over the credential store when set. */
   apiId: z.number(),
   /** Telegram `api_hash`, pinned in the row; wins over the credential store when set. */
   apiHash: z.string(),
-  /** Directory holding `state/` and `logs/`; defaults to the directory above this package's `src/`. */
+  /**
+   * Directory holding `logs/`, and `state/` for the one-time migration of pre-credential-store
+   * session files; defaults to this package's own directory.
+   */
   projectDir: z.string(),
   /** File this adapter appends its log to; defaults to `<projectDir>/logs/telegram-<account>.log`. */
   logFile: z.string(),
