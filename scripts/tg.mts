@@ -27,8 +27,9 @@
  *   node scripts/tg.mjs rights --chat <id|@username> [--json]
  *   node scripts/tg.mjs ban --chat <id|@username> --user <id|@username> [--mode mute|kick] [--until ISO] [--send]
  *   node scripts/tg.mjs unban --chat <id|@username> --user <id|@username> [--send]
- *   node scripts/tg.mjs pin --chat <id|@username> --id ID [--unpin] [--silent] [--send]
- *   node scripts/tg.mjs reactors --chat <id|@username> [--limit N] [--json]
+   *   node scripts/tg.mjs pin --chat <id|@username> --id ID [--unpin] [--silent] [--send]
+   *   node scripts/tg.mjs mark-read --chat <id|@username> --id ID [--send]
+   *   node scripts/tg.mjs reactors --chat <id|@username> [--limit N] [--json]
  *   node scripts/tg.mjs reactions --chat <id|@username> --id ID [--json]
  *   node scripts/tg.mjs style [--chat <id|@username>] [--all] [--limit N] [--out PATH]
  *
@@ -65,7 +66,7 @@ const command = args[0]
 /** Every subcommand this tool dispatches; the usage line and the file header both list them. */
 const COMMANDS = [
   'chats', 'read', 'stats', 'mentions', 'message', 'admins', 'media', 'style', 'rights',
-  'ban', 'unban', 'pin', 'reactors', 'reactions', 'stickers', 'gifs', 'sticker-file', 'gif-file',
+  'ban', 'unban', 'pin', 'mark-read', 'reactors', 'reactions', 'stickers', 'gifs', 'sticker-file', 'gif-file',
   'send', 'reply', 'edit', 'delete', 'forward', 'send-sticker', 'send-gif',
 ] as const
 
@@ -995,6 +996,19 @@ try {
     } else {
       await transport.pin({ chatId: peerOf(chatId), messageId: Number(idArg), unpin, silent: flag('silent', false) === true })
       console.log(`已${unpin ? '取消置顶' : '置顶'} #${idArg}`)
+    }
+  } else if (command === 'mark-read') {
+    // The id is the whole point: there is no "mark everything read" form of this command.
+    const chatId = chatIdOf(chatArg)
+    if (idArg === undefined || idArg === true) fail('需要 --id <消息编号>：标已读只到这一条为止')
+    const upTo = Number(idArg)
+    if (!Number.isInteger(upTo) || upTo <= 0) fail(`--id 需要正整数消息编号，收到 ${String(idArg)}`)
+    if (flag('send', false) !== true) {
+      console.log(`[dry-run] 将把 ${chatId} 的已读位置推进到 #${upTo}（更新的消息仍未读）`)
+      console.log('加 --send 才真正执行')
+    } else {
+      const result = await transport.markRead({ chatId: peerOf(chatId), maxId: upTo })
+      console.log(`已把 ${chatId} 的已读位置推进到 #${result.upTo}`)
     }
   } else if (command === 'style') {
     // Own messages only: the point is how this account writes, not how the chat talks.
