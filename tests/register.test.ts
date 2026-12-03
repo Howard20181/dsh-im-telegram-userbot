@@ -37,7 +37,7 @@ const WORK = 'SESSION-WORK'.padEnd(360, 'b')
  * @returns the configuration `registerAccount` receives.
  */
 function hostConfig(project): AccountConfig {
-  return Config({ projectDir: project.dir, sessionStringFile: project.sessionStringFile })
+  return Config({ projectDir: project.dir })
 }
 
 /**
@@ -56,7 +56,7 @@ async function projectWith(accounts: Record<string, string> = { main: MAIN }, ac
   await mkdir(accountsDir, { recursive: true })
   for (const [name, content] of Object.entries(accounts)) await writeFile(join(accountsDir, `${name}.txt`), content)
   await writeFile(join(dir, 'state', 'session.txt'), active)
-  return { dir, sessionStringFile: join(dir, 'state', 'session.txt') }
+  return { dir }
 }
 
 async function until(check, timeoutMs = 3000) {
@@ -159,7 +159,7 @@ test('a connected card still offers the new-account sign-in', async () => {
   }
 })
 
-test('switching copies the chosen session over the active file', async () => {
+test('switching records the chosen account as active', async () => {
   const project = await projectWith({ main: MAIN, work: WORK }, MAIN)
   let identity = { id: 1, name: 'Main', username: 'main' }
   const card = await mountCard(project, {

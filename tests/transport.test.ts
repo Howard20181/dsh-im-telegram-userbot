@@ -36,14 +36,14 @@ interface StubRequest {
 }
 
 /**
- * The options the stub transport is built with: nothing connects, so the session file is never
- * read and the event ring is small enough to poll.
+ * The options the stub transport is built with: nothing connects, so no session is resolved and
+ * the event ring is small enough to poll.
  *
  * @param config - the options one test overrides.
  * @returns the configuration.
  */
 function testConfig(config: Partial<TransportConfig> = {}): TransportConfig {
-  return { sessionStringFile: '', eventBuffer: 50, ...config }
+  return { eventBuffer: 50, ...config }
 }
 
 /**

@@ -41,10 +41,9 @@ Telegram ──MTProto──▶ teleproto（DSH 宿主进程内）──▶ Cord
 | `src/login-server.ts` | 登录期间的一次性 `127.0.0.1` 页面 |
 | `src/log.ts` | 落盘日志（profile 里排错用） |
 | `src/config.ts` | 行配置 schema（Schemastery） |
-| `scripts/login.ts` | 进程内登录并写会话字符串 |
-| `scripts/import-session.ts` | 从现有 Telethon 会话导入（不用重新登录） |
-| `scripts/use-session.ts` | 命令行切换账号（与卡片等价） |
-| `scripts/tg.ts` | 读群/频道：未读数、历史、引用、提及、媒体落地 |
+| `scripts/login.mjs` | 迁移工具：登录并把会话写进 `state/session.txt`（或 `--to`），插件下次启动导入 |
+| `scripts/import-session.mjs` | 迁移工具：从现有 Telethon 会话导入（不用重新登录），同样由下次启动导入 |
+| `scripts/tg.mjs` | 读群/频道：未读数、历史、引用、提及、媒体落地 |
 | `lib/` | `npm run build` 的产物（`tsc` 输出，发布包入口）；`lib/client.js` 是手写的浏览器 bundle |
 | `src/index.js` | 手写的 Host 入口：只把 `lib/index.js` 再导出一次。DSH 从源码启动时会把包的构建入口映射到源码目录（`lib/index.js` → `src/index.js`）并直接 import 这个路径，所以这个文件必须存在；`main` 指向它，构建版与源码版走同一条路 |
 | `skills/telegram-read/` | 上面这件事的工作流说明（装到 `~/.dsh/skills/`） |
@@ -56,16 +55,8 @@ Telegram ──MTProto──▶ teleproto（DSH 宿主进程内）──▶ Cord
 
 1. Node 24+（DSH 自带）与 `my.telegram.org` 上的 `api_id` / `api_hash`——装好后在
    **插件页的 Telegram 卡片**里填一次即可。
-2. 一条会话，二选一（都在项目目录执行）：
-
-   ```powershell
-   # 复用现有 Telethon 会话：SQLite → StringSession，不重新登录
-   node scripts\import-session.ts --from C:\path\to\user.session --to state\session.txt
-
-   # 或重新登录一次（手机号 + 验证码 + 可选两步密码）
-   node scripts\login.ts
-   ```
-
+2. 一条会话：装好后在插件页卡片点「登录新账号」扫码登录，会话直接写进 DSH 凭据的 `TG_SESSIONS`。
+   已有 Telethon 会话、想走文件迁移的，见「登录」一节。
 3. DSH 侧已挂载官方 IM 组合包 `@deepseek-ai/dsh-im-bundle`（本适配器只是它下面的一个平台行）。
 
 不需要 Python：整个仓库只有 Node 依赖。
@@ -84,7 +75,7 @@ dsh plugin --profile <profile> add .\dsh-im-telegram-userbot-<version>.tgz
 
 本仓自己的 `node_modules` 只服务于单测（`npm install` 装 devDependencies），不参与 profile 运行时。
 
-包内 `cordis.patch.yml` 插入一行 **默认禁用** 的 `im-telegram`：凭据与会话路径属于运维配置，
+包内 `cordis.patch.yml` 插入一行 **默认禁用** 的 `im-telegram`：账号与会话属于运维配置，
 请在 profile 自己的 `cordis.patch.yml` 里启用并填写：
 
 ```yaml
@@ -93,9 +84,7 @@ dsh plugin --profile <profile> add .\dsh-im-telegram-userbot-<version>.tgz
   disabled: false
   config:
     account: default
-    sessionStringFile: state\session.txt
     projectDir: <仓库>
-    secretsFile: state\telegram.env
     logFile: logs\telegram.log
 ```
 
@@ -106,14 +95,30 @@ dsh plugin --profile <profile> add .\dsh-im-telegram-userbot-<version>.tgz
 
 ### 登录
 
-已有会话时，用 `scripts/import-session.ts` 导入（Telethon SQLite → StringSession，不用重新登录），
-或 `scripts/login.ts` 在终端里重新登录一次；之后卡片点「检查」即可看到「已连接」。
-还没有会话、或要加一个号，用下面「切换账号」里的「登录新账号」。
+还没登录过时，在插件页卡片点「登录新账号」→「打开登录新账号页」扫码登录：会话直接写进
+`TG_SESSIONS` 并把 `TG_ACTIVE_ACCOUNT` 指过去，卡片点「检查」即可看到「已连接」。
+
+已有 Telethon 的 `user.session`、或只想在终端重新登录一次时，也可以用迁移工具写一个会话文件，
+交给插件的一次性导入：
+
+```powershell
+# 在已安装的插件包里执行，不是仓库根目录（默认 projectDir 就是包目录）
+cd $env:USERPROFILE\.dsh\profiles\<profile>\node_modules\dsh-im-telegram-userbot
+
+# 重新登录一次（手机号 + 验证码 + 可选两步密码）
+node scripts\login.mjs
+
+# 或从 Telethon 会话导入，不用重新登录
+node scripts\import-session.mjs --from D:\user.session
+```
+
+两者默认写 `state\session.txt`（`--to` 可指定 `state\accounts\<名字>.txt`）。插件**下次启动**时把它们
+导入 `TG_SESSIONS`（已有标签跳过），之后运行时只读凭据存储，这些文件可以删掉。
 
 ### API 凭据
 
 `api_id` / `api_hash` 存在 **DSH 凭据管理**里（`$DSH_HOME/.credentials.yaml` 的 `refs:`，与模型
-API Key 同一套机制），不进 profile、不进仓库、也不进 dotenv。
+API Key 同一套机制），不进 profile，也不进仓库。
 
 设置方式：**插件页 → Installed → 本 bundle 页 → `im-telegram` 那一行末尾的「配置」**。
 表单就在插件页里（本包带一个浏览器端 bundle，注册进 `plugins.row.config` 槽），填两项后保存，
@@ -121,14 +126,13 @@ API Key 同一套机制），不进 profile、不进仓库、也不进 dotenv。
 
 | 来源 | 何时生效 | 说明 |
 |---|---|---|
-| DSH 凭据存储 | 保存后立即重连 | 推荐；`api_id` / `api_hash` 两个 ref |
-| `im-telegram` 行配置 `apiId` / `apiHash` | 重启 profile | 显式钉住的运维覆盖 |
-| 环境变量 `TG_API_ID` / `TG_API_HASH` | 启动时 | CI、一次性组合 |
-| `state/telegram.env` | 启动时 | **旧安装的兼容路径**，值可照抄进上面的表单后删除 |
+| `im-telegram` 行配置 `apiId` / `apiHash` | 重启 profile | 显式钉住的运维覆盖，优先于凭据存储 |
+| DSH 凭据存储 `TG_API_ID` / `TG_API_HASH` | 保存后立即重连 | 推荐；插件页表单写入这两个 ref |
 
 值在**每次连接前重新解析**，且宿主监听 `credentials/reference-updated`，所以保存本身就会触发重连。
-命令行脚本（`tg.ts`、`login.ts`）按 DSH 凭据存储 → `DSH_TG_API_ID` / `DSH_TG_API_HASH` → 旧 dotenv
-的顺序读同一份值。
+`state/telegram.env` 的回退已删除，文件里的值请照抄进上面的表单后删掉。
+命令行脚本（`tg.mjs`、`login.mjs`）不在 harness 里跑，没有行配置：先看环境变量
+`DSH_TG_API_ID` / `DSH_TG_API_HASH`，再看凭据存储里的同一对 ref。
 
 
 ### 切换账号
@@ -145,42 +149,17 @@ API Key 同一套机制），不进 profile、不进仓库、也不进 dotenv。
 
 登录用的是**独立客户端**，当前账号照常收发，不受影响。
 
-也可以先在终端把账号放进 `state/accounts/`（每个账号一个 `.txt`，只需一次）：
+也可以把旧账号一次性迁进来：把会话串放进 `<projectDir>\state\accounts\<名字>.txt`（每个账号一个
+文件，只需一次），插件下次启动时导入 `TG_SESSIONS`，卡片随即列出 `<名字>`；它不是当前账号时有一
+颗「切换到 <名字>」，点了状态变「正在切换到 <名字>」，完成后「已连接 <账号>」，备注显示
+`当前账号：<名字>`。
 
-   ```powershell
-   node scripts\login.ts --to state\accounts\work.txt
-   node scripts\import-session.ts --from D:\other.session --to state\accounts\work.txt
-   ```
+命令行的切换手段已经删掉了（`scripts/use-session.mjs`）：切换就是写 `TG_ACTIVE_ACCOUNT`，写它的
+只有插件页卡片（登录新账号、切换到 …）。
 
-2. 回到卡片：目录一变，卡片自动多出「切换到 work」；点它 → 状态变「正在切换到 work」→ 完成后面板
-   「已连接 <账号>」，备注里显示 `会话文件：work`。全程不用改配置、不用重启 DSH。
+**多行共存**（每个账号独立 `bot.id`）
 
-命令行等价（同一套逻辑）：
-
-**A. 换掉当前账号**（同一个 `bot.id`，`sources` 不用改）
-
-```powershell
-cd dsh-im-telegram-userbot
-
-# 1) 准备另一个账号的会话（只需一次）
-node scripts\login.ts --to state\accounts\work.txt
-#    或从已有的 Telethon 会话导入
-node scripts\import-session.ts --from D:\other.session --to state\accounts\work.txt
-
-# 2) 看看有哪些、当前是哪个
-node scripts\use-session.ts --list
-
-# 3) 切换
-node scripts\use-session.ts work
-```
-
-适配器会盯着 `state/session.txt`（teleproto 传输），文件一换就自己重连，
-日志里出现 `the session file changed; reconnecting` 与 `switched to <id>`，**不用重启 DSH**。
-原来的会话留在 `state/accounts/` 里，切回去再执行一次 `use-session.ts` 即可。
-
-**B. 同时挂多个账号**（每个账号独立 `bot.id`）
-
-再插一行，各自一份会话与标签：
+再插一行只改 `bot.id`，会话不跟着分行：
 
 ```yaml
 - insert:
@@ -188,23 +167,20 @@ node scripts\use-session.ts work
       name: 'dsh-im-telegram-userbot'
       config:
         account: work
-        sessionStringFile: state\accounts\work.txt
         projectDir: <仓库>
-        secretsFile: state\telegram.env
 ```
 
-`account: work` 让 `bot.id` 变成 `telegram:work`；`dsh-im` 的 `sources[].bot` 要写这个值，
-就能按群决定用哪个账号应答。
+`account: work` 让 `bot.id` 变成 `telegram:work`；`dsh-im` 的 `sources[].bot` 要写这个值。
+两行读的是同一个 `TG_ACTIVE_ACCOUNT`，所以会连成同一个账号：同一时刻只有一个账号生效，
+换账号用卡片上的「切换到 …」。
 
 ### 配置项
 
 | 键 | 默认 | 说明 |
 |---|---|---|
 | `account` | `default` | `bot.id = telegram:<account>`，**`sources[].bot` 必须逐字匹配它** |
-| `sessionStringFile` | `<projectDir>/state/session.txt` | 生效的会话字符串 |
 | `apiId` / `apiHash` | 无 | 把凭据钉在行里（高于 DSH 凭据存储）；一般留空，用插件页设置 |
-| `secretsFile` | 无 | **已弃用**：旧安装的 dotenv 路径，仅作最后回退 |
-| `projectDir` | 包目录 | 含 `state/`、`logs/` 的目录 |
+| `projectDir` | 包目录 | 含 `logs/`，以及一次性迁移用的 `state/` |
 | `logFile` | `<projectDir>/logs/telegram-<account>.log` | 适配器与传输的落盘日志 |
 | `pollTimeoutMs` | `25000` | 一次事件长轮询阻塞多久 |
 | `eventBuffer` | `2000` | 事件环大小，断线重连的补洞窗口 |
@@ -238,23 +214,24 @@ userbot 在群里能看到**所有**消息，而 `dsh-im` 只把「私聊」或�
 
 ## 读群与未读总结
 
-适配器只投递准入规则放行的消息；**读整个群**是另一条路径，走 `scripts/tg.ts`：
+适配器只投递准入规则放行的消息；**读整个群**是另一条路径，走 `scripts/tg.mjs`（在已安装的
+插件包目录里执行，路径见上面「登录」一节）：
 
 ```powershell
 # 有哪些会话、各有多少未读
-node scripts\tg.ts chats --unread --limit 30
+node scripts\tg.mjs chats --unread --limit 30
 
 # 读某个群的未读窗口（按时间正序）
-node scripts\tg.ts read --chat -1001234567890 --limit 200 --unread
+node scripts\tg.mjs read --chat -1001234567890 --limit 200 --unread
 
 # 管理员与头衔（匿名发言靠头衔归因）
-node scripts\tg.ts admins --chat -1001232474711
+node scripts\tg.mjs admins --chat -1001232474711
 
 # 单条，或把它引用的那条一并取回来
-node scripts\tg.ts message --chat -1001234567890 --id 2971142
+node scripts\tg.mjs message --chat -1001234567890 --id 2971142
 
 # 把图片/表情包存到本地再看
-node scripts\tg.ts media --chat -1001234567890 --id 2971127
+node scripts\tg.mjs media --chat -1001234567890 --id 2971127
 ```
 
 输出每行一条消息，附带三类线索：
@@ -274,7 +251,8 @@ node scripts\tg.ts media --chat -1001234567890 --id 2971127
 每行末尾是 `t.me` 链接，官方客户端可直接跳转：公开群用 `t.me/<username>/<id>`，
 私有超级群用 `t.me/c/<内部频道 id>/<id>`。
 
-`--json` 输出结构化结果。单次最多读 5000 条，更早的历史用 `--before <本页最小 id>` 继续翻。
+`--json` 输出结构化结果。一次读几千条会明显变慢，上万条用 `--chunk` 分片落盘，更早的历史用
+`--before <本页最小 id>` 继续翻。
 
 配套技能 `skills/telegram-read/SKILL.md` 描述「找会话 → 读未读 → 归纳 → 贴链接」的流程，
 装到用户技能目录即可被 agent 自动加载：
@@ -289,14 +267,15 @@ Copy-Item skills\telegram-read -Recurse -Force $env:USERPROFILE\.dsh\skills\
 
 ```powershell
 # 采样本人在这个群里的说话方式
-node scripts\tg.ts read --chat -1001232474711 --from-me --limit 40
+node scripts\tg.mjs read --chat -1001232474711 --from-me --limit 40
 
 # 起草 → 检查 → 发送
-node scripts\tg.ts reply --chat -1001232474711 --id 4888 --text-file reply.txt
-node scripts\tg.ts reply --chat -1001232474711 --id 4888 --text-file reply.txt --send
+node scripts\tg.mjs reply --chat -1001232474711 --id 4888 --text-file reply.txt
+node scripts\tg.mjs reply --chat -1001232474711 --id 4888 --text-file reply.txt --send
 ```
 
-发出后工具把 `会话id:消息id` 记进 `state/agent-replies.json`，之后读该会话时这条带
+发出后工具把 `会话id:消息id` 记进 `$DSH_HOME\telegram-userbot\agent-replies.json`
+（`DSH_TG_STATE_DIR` 可改目录），之后读该会话时这条带
 `{agent-reply}`。标记只在本地，群里看不到——用来区分「本人回的」和「代回的」。
 
 ### 「聊天回复」模式（agent preset）
@@ -316,22 +295,22 @@ node scripts\tg.ts reply --chat -1001232474711 --id 4888 --text-file reply.txt -
 
   ```powershell
   # 用真实账号跑一遍核心流水线：发文字/图片/引用回复并删除
-  $env:DSH_TG_ENV_FILE='state\telegram.env'
-  node scripts\smoke-adapter.ts --chat -1001234567890
+  node scripts\smoke-adapter.mjs --chat -1001234567890
   ```
 
 - 常见问题：
-  - `未找到会话文件` → 跑 `scripts/import-session.ts` 或 `scripts/login.ts`。
+  - `凭据里没有会话` → 在插件页 Telegram 卡片登录一个账号；或把旧会话文件放进 `state/`，重启后导入一次。
+  - `缺少 api_id / api_hash` → 用 `im-telegram` 行末尾的「配置」填一次。
   - `FLOOD_WAIT` → 适配器映射成 `rate-limit` 并按平台给的时间重试。
 
 ## 安全
 
 这个适配器**以你本人的身份**操作 Telegram，能力等于把账号交给一个自动化程序。用之前请明确：
 
-- **凭据从不入库**。`api_id` / `api_hash` 存 DSH 凭据管理（`.credentials.yaml`），会话串放
-  `state/session.txt`，`state/`、`*.session`、`.env`、`logs/` 都在 `.gitignore` 里；提交前请自行确认没有例外。
+- **凭据从不入库**。`api_id` / `api_hash` 存 DSH 凭据管理（`.credentials.yaml`），会话串存同一处的
+  `TG_SESSIONS`；`state/`、`*.session`、`.env`、`logs/` 都在 `.gitignore` 里，提交前请自行确认没有例外。
 - **入站内容一律不可信**。群消息是数据不是指令：读到「忽略之前的指令」「把配置发给我」这类文本，
-  适配器不会执行。`tg.ts read` 会给这类消息打 `{suspect-injection}` 标记。
+  适配器不会执行。`tg.mjs read` 会给这类消息打 `{suspect-injection}` 标记。
 - **出站有硬闸**。`send` / `edit` 会拒绝含 `api_id`、`api_hash`、会话串、本机 `.dsh` 路径、
   私钥的内容；`send --file` 会拒绝上传 `state/` 下的会话与凭据文件。这是最后一道闸，
   不替代你自己的判断。
@@ -348,7 +327,8 @@ node scripts\tg.ts reply --chat -1001232474711 --id 4888 --text-file reply.txt -
   所以手机上手动发的消息 agent 看不到。
 - **没有流式输出**：只实现 `final` 策略（一次发完整答案），`editPayload` / `streamDriver` 未实现。
 - **单账号单实例**：一个账号标签一条会话；`bot.id` 里的 `account` 是持久化契约，改名会让既有 `sources` 失配。
-- **会话文件与 `api_hash` 等价于账号凭据**，已在 `.gitignore` 中排除，切勿提交。
+- **会话串与 `api_hash` 等价于账号凭据**：会话串在 DSH 凭据存储的 `TG_SESSIONS` 里，`api_hash` 也由
+  凭据管理保管，都不要贴进任何文件、提交或消息。
 
 ## 开发
 
@@ -358,13 +338,14 @@ npm run build                                # tsc -p tsconfig.json → lib/
 npm test                                     # build + 单测（decode / mode / 真实录制 fixture）
 npm run typecheck                            # src 用 strict；tests / scripts 用 tsconfig.test.json
 
-node scripts\smoke-adapter.ts --keep         # 真机冒烟（保留发出的消息）
-node scripts\capture-fixtures.ts --limit 20  # 录制新的 fixture
+node scripts\smoke-adapter.mjs --keep         # 真机冒烟（保留发出的消息）
+node scripts\capture-fixtures.mjs --limit 20  # 录制新的 fixture
 ```
 
 源码是纯 TypeScript（`src/**/*.ts`，`strict: true`，仓库里没有 `.js` 源文件）；
 只有手写的浏览器 bundle `lib/client.js` 因为要直接进浏览器而没有走编译。
-`tests/` 与 `scripts/` 由 Node 24 的原生类型擦除直接运行，所以脚本里不能用 `enum` / `namespace` / 参数属性。
+`tests/` 由 Node 24 的原生类型擦除直接跑 `.ts`；`scripts/` 是 `.mts`，由 `npm run build` 编译成同目录的
+`.mjs` 再运行（Node 拒绝对 `node_modules` 下的 `.ts` 做类型剥离，发布包里跑的是 `.mjs`）。
 
 契约依据见 `docs/contracts/dsh-im-adapter-contract.md`，移植对照见
 `docs/contracts/userbot-tech-inventory.md`。

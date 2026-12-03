@@ -77,8 +77,6 @@ const WATCHED_REFS = new Set(['TG_API_ID', 'TG_API_HASH', 'TG_SESSIONS', 'TG_ACT
 type ResolvedConfig = RowConfig & {
   /** Directory holding `state/` and `logs/`. */
   projectDir: string
-  /** File holding the StringSession, when the row did not name one. */
-  sessionStringFile: string
   /** File this adapter appends its log to, when the row did not name one. */
   logFile: string
 }
@@ -95,8 +93,8 @@ interface ResolvedConnection extends TransportCredentials {
  * Resolve the application credentials for this row.
  *
  * The values live in the harness credential store so the Plugins page can write them; the row's
- * own fields stay supported as an explicit operator pin, and the legacy dotenv keeps old
- * installations working. See `./credentials.ts` for the full precedence.
+ * own fields stay supported as an explicit operator pin. See `./credentials.ts` for the full
+ * precedence.
  *
  * @param ctx - plugin context, which provides the credential service.
  * @param config - validated row configuration.
@@ -165,7 +163,6 @@ export class TelegramBot extends Adapter<ResolvedConfig, Record<string, BotMode>
     const resolved: ResolvedConfig = {
       ...config,
       projectDir,
-      sessionStringFile: config.sessionStringFile ?? join(projectDir, 'state', 'session.txt'),
       logFile: config.logFile ?? join(projectDir, 'logs', `telegram-${config.account ?? 'default'}.log`),
     }
     super(ctx, resolved, { id: `telegram:${resolved.account}`, platform: 'telegram' })
@@ -224,14 +221,14 @@ export class TelegramBot extends Adapter<ResolvedConfig, Record<string, BotMode>
    * Start the transport, then adopt the account identity and consume updates.
    *
    * An unauthorized session is not a failure: the bot stays offline and keeps checking, so the
-   * account can be authorized from DSH (the Plugins page card) or with `scripts/login.ts` while
+   * account can be authorized from DSH (the Plugins page card) or with `scripts/login.mjs` while
    * the profile runs.
    *
    * @returns resolves once the transport settled and the identity was adopted when authorized.
    */
   async connect(): Promise<void> {
     // A transport that can switch accounts in place reports the new identity here, so a
-    // replaced session file re-binds the adapter without a reload.
+    // session replaced in the credential store re-binds the adapter without a reload.
     this.transport.onSessionChange(status => {
       if (this._abort.signal.aborted) return
       this._adopt(status)

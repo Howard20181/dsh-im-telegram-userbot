@@ -10,10 +10,11 @@
  *
  * ```text
  * row config apiId / apiHash      (an operator pinned them in cordis.yml)
- * > harness credential store      (the Plugins page writes here)
- * > process environment           (CI, one-shot compositions)
- * > state/telegram.env            (legacy dotenv; still read so old installs keep working)
+ * > harness credential store      (the Plugins page writes here; it layers the environment)
  * ```
+ *
+ * A command-line script has no plugin context, so `resolveApiCredentialsForScript` reads the
+ * environment and the DSH credential document itself.
  *
  * @module dsh-im-telegram-userbot/credentials
  */
@@ -34,7 +35,7 @@ const API_ID_PATTERN = /^\d{5,10}$/
 const API_HASH_PATTERN = /^[0-9a-fA-F]{32}$/
 
 /** Where a resolved pair came from; `none` means every source was empty. */
-export type CredentialSource = 'config' | 'credentials' | 'dotenv' | 'env' | 'dsh-credentials' | 'none'
+export type CredentialSource = 'config' | 'credentials' | 'env' | 'dsh-credentials' | 'none'
 
 /** The application credential pair, resolved but possibly incomplete. */
 export interface ResolvedApiCredentials {
@@ -52,7 +53,10 @@ export interface CredentialConfig {
   apiId?: string | number
   /** `api_hash` pinned in the row. */
   apiHash?: string
-  /** Directory holding the legacy `state/telegram.env`. */
+  /**
+   * Directory the one-time legacy session import reads; the application credentials never come
+   * from it.
+   */
   projectDir?: string
 }
 
@@ -113,26 +117,6 @@ export function isApiHash(value: unknown): boolean {
 }
 
 /**
- * Read the legacy dotenv file, if this installation still has one.
- *
- * @param projectDir - the adapter's project directory.
- * @returns whatever the file holds.
- */
-function readLegacyDotenv(projectDir: string): { apiId?: string; apiHash?: string } {
-  try {
-    const text = readFileSync(join(projectDir, 'state', 'telegram.env'), 'utf8')
-    const values: Record<string, string> = {}
-    for (const line of text.split('\n')) {
-      const match = /^\s*(TG_API_ID|TG_API_HASH)\s*=\s*(.+?)\s*$/.exec(line)
-      if (match) values[match[1]] = match[2].replace(/^["']|["']$/g, '')
-    }
-    return { apiId: values.TG_API_ID, apiHash: values.TG_API_HASH }
-  } catch {
-    return {}
-  }
-}
-
-/**
  * Resolve one reference through the mounted credential service, falling back to the process
  * environment when no service is mounted.
  *
@@ -170,7 +154,7 @@ export function isCredentialService(ctx: ServiceContext | undefined): boolean {
  * without restarting the plugin.
  *
  * @param ctx - plugin context.
- * @param config - row configuration (`apiId`, `apiHash`, `projectDir`).
+ * @param config - row configuration (`apiId`, `apiHash`).
  * @returns the credentials.
  */
 export async function resolveApiCredentials(
@@ -184,10 +168,6 @@ export async function resolveApiCredentials(
   const storedHash = await resolveRef(ctx, API_HASH_REF)
   if (isApiId(storedId) && isApiHash(storedHash)) {
     return { apiId: Number(storedId), apiHash: storedHash as string, source: 'credentials' }
-  }
-  const legacy = readLegacyDotenv(config.projectDir ?? process.cwd())
-  if (isApiId(legacy.apiId) && isApiHash(legacy.apiHash)) {
-    return { apiId: Number(legacy.apiId), apiHash: legacy.apiHash as string, source: 'dotenv' }
   }
   return { apiId: undefined, apiHash: undefined, source: 'none' }
 }
@@ -294,13 +274,11 @@ export interface ScriptCredentialOptions {
   dshHome?: string
   /** Environment to read; defaults to `process.env`. */
   env?: Record<string, string | undefined>
-  /** Directory holding the legacy `state/telegram.env`. */
-  projectDir?: string
 }
 
 /**
  * Resolve credentials for a command-line script, which runs outside the harness and has no
- * context: the DSH credential store first, then the environment, then the legacy dotenv.
+ * context: the environment, then the DSH credential document itself.
  *
  * @param options - locations.
  * @returns the credentials.
@@ -322,10 +300,6 @@ export function resolveApiCredentialsForScript(options: ScriptCredentialOptions 
   }
   if (isApiId(env[API_ID_REF]) && isApiHash(env[API_HASH_REF])) {
     return { apiId: Number(env[API_ID_REF]), apiHash: env[API_HASH_REF], source: 'env' }
-  }
-  const legacy = readLegacyDotenv(options.projectDir ?? process.cwd())
-  if (isApiId(legacy.apiId) && isApiHash(legacy.apiHash)) {
-    return { apiId: Number(legacy.apiId), apiHash: legacy.apiHash as string, source: 'dotenv' }
   }
   return { apiId: undefined, apiHash: undefined, source: 'none' }
 }

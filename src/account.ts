@@ -505,7 +505,7 @@ function createSource(bot: AccountHost, catalog: AccountCatalog, onCatalogChange
       settle(switchKind(name), 'failed', text(messageOf(error), messageOf(error)))
       return
     }
-    // The transport reconnects on the file change; the card follows the identity it reports.
+    // The transport reconnects when the active account changes; the card follows the identity it reports.
     for (let attempt = 0; attempt < 30; attempt++) {
       await new Promise(resolve => setTimeout(resolve, 500))
       const next = await reload().catch(() => null)
