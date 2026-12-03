@@ -1278,6 +1278,26 @@ export class TeleprotoTransport {
   }
 
   /**
+   * Move one chat's read position to a message id.
+   *
+   * The id is required and must be positive: `readHistory` reads "everything up to `maxId`", so an
+   * absent or zero id is the request that marks the whole chat read, which this transport never
+   * sends. Messages newer than the id stay unread.
+   *
+   * @param query - the chat and the message the read position stops at.
+   * @returns the position that was sent.
+   * @throws {TransportError} when the id is not a positive integer.
+   */
+  async markRead(query: { chatId: number | string; maxId: number }): Promise<{ upTo: number }> {
+    if (!Number.isInteger(query.maxId) || query.maxId <= 0) {
+      throw new TransportError('bad_request', `标记已读需要一个正整数消息 ID，收到 ${String(query.maxId)}`)
+    }
+    const entity = await this.#input(query.chatId)
+    await this.#call(() => this.client!.markAsRead(entity, undefined, { maxId: query.maxId }))
+    return { upTo: query.maxId }
+  }
+
+  /**
    * Who reacts to the most messages, and how fast after they are posted.
    *
    * One account reacting to a large share of a chat's messages within seconds of each post is

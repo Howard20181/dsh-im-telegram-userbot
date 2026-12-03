@@ -65,6 +65,7 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 | `ban --chat <id> --user <id\|@user> [--mode mute\|kick\|release] [--until 秒] [--send]` | 禁言 / 踢出 / 解除 |
 | `unban --chat <id> --user <id\|@user> [--send]` | 解除禁言 / 取消踢出（等价于 `ban --mode release`） |
 | `pin --chat <id> --id ID [--unpin] [--silent] [--send]` | 置顶 / 取消置顶 |
+| `mark-read --chat <id> --id ID [--send]` | 把已读位置推进到指定那条消息；更新的消息仍是未读。**ID 必填，没有「整群标已读」的形式** |
 | `reactors --chat <id> [--limit N] [--json]` | 谁在给消息点表情，附带中位响应延迟；`⚠ 疑似自动点赞` 是判定结果 |
 | `reactions --chat <id> --id ID [--json]` | 单条消息的表情回应与每个回应者的延迟 |
 | `style [--chat <id>] [--all] [--limit N] [--out PATH]` | 统计本账号的说话方式，生成风格档案；纯计算，不调用模型 |
