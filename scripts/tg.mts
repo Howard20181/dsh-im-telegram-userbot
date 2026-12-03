@@ -22,12 +22,28 @@
  *   node scripts/tg.mjs gifs [--json]
  *   node scripts/tg.mjs send-sticker --chat <id|@username> --set <shortName> [--index N] [--send]
  *   node scripts/tg.mjs send-gif --chat <id|@username> [--index N] [--send]
+ *   node scripts/tg.mjs sticker-file --set <shortName> [--index N] [--out PATH]
+ *   node scripts/tg.mjs gif-file [--index N] [--out PATH]
+ *   node scripts/tg.mjs rights --chat <id|@username> [--json]
+ *   node scripts/tg.mjs ban --chat <id|@username> --user <id|@username> [--mode mute|kick] [--until ISO] [--send]
+ *   node scripts/tg.mjs unban --chat <id|@username> --user <id|@username> [--send]
+ *   node scripts/tg.mjs pin --chat <id|@username> --id ID [--unpin] [--silent] [--send]
+ *   node scripts/tg.mjs reactors --chat <id|@username> [--limit N] [--json]
+ *   node scripts/tg.mjs reactions --chat <id|@username> --id ID [--json]
+ *   node scripts/tg.mjs style [--chat <id|@username>] [--all] [--limit N] [--out PATH]
  *
- * Credentials: `DSH_TG_API_ID` / `DSH_TG_API_HASH`, or `state/telegram.env`
- * (or `DSH_TG_ENV_FILE`). Session: `state/session.txt` (or `DSH_TG_SESSION_FILE`).
+ * Credentials resolve in this order: the DSH credential store (`TG_API_ID` / `TG_API_HASH` in
+ * `~/.dsh/.credentials.yaml`), then `DSH_TG_API_ID` / `DSH_TG_API_HASH`, then `state/telegram.env`
+ * (or `DSH_TG_ENV_FILE`). Session: `TG_SESSIONS` / `TG_ACTIVE_ACCOUNT` in the same store, then
+ * `state/session.txt` (or `DSH_TG_SESSION_FILE`) for installations that never migrated.
+ *
+ * Writes (reply ledger, media, style profiles) go to `$DSH_HOME/telegram-userbot` — or
+ * `DSH_TG_STATE_DIR` — never into the package directory. `--out` resolves against the current
+ * working directory.
  */
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -36,8 +52,23 @@ import { resolveApiCredentialsForScript } from '../lib/credentials.js'
 import { resolveSessionForScript } from '../lib/sessions.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
+
+/**
+ * Where this tool writes. Never the package directory: an upgrade replaces it, and on a profile
+ * install it is `node_modules`, which the package manager owns.
+ */
+const STATE_DIR = process.env.DSH_TG_STATE_DIR
+  ?? join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'telegram-userbot')
+
 const args = process.argv.slice(2)
 const command = args[0]
+
+/** Every subcommand this tool dispatches; the usage line and the file header both list them. */
+const COMMANDS = [
+  'chats', 'read', 'stats', 'mentions', 'message', 'admins', 'media', 'style', 'rights',
+  'ban', 'unban', 'pin', 'reactors', 'reactions', 'stickers', 'gifs', 'sticker-file', 'gif-file',
+  'send', 'reply', 'edit', 'delete', 'forward', 'send-sticker', 'send-gif',
+] as const
 
 /** Read `KEY=VALUE` lines without printing the values. */
 async function readDotenv(path) {
@@ -51,7 +82,10 @@ async function readDotenv(path) {
 }
 
 /** Replies this tool sent, so a later read can tell them apart from the account owner's own. */
-const LEDGER = join(ROOT, 'state', 'agent-replies.json')
+const LEDGER = join(STATE_DIR, 'agent-replies.json')
+
+/** Where the ledger lived before it moved out of the package directory. */
+const LEGACY_LEDGER = join(ROOT, 'state', 'agent-replies.json')
 
 /**
  * The reply ledger: `{ "<chatId>:<messageId>": { at, text } }`.
@@ -62,8 +96,32 @@ const LEDGER = join(ROOT, 'state', 'agent-replies.json')
  * @returns {Promise<{replies: Record<string, {at: string, text: string}>}>} ledger contents.
  */
 async function readLedger() {
+  // One-time move: the ledger used to live beside the package, where an upgrade replaced it.
+  const legacy = await readFile(LEGACY_LEDGER, 'utf8').catch(() => undefined)
+  if (legacy !== undefined) {
+    const existing = await readFile(LEDGER, 'utf8').catch(() => undefined)
+    if (existing === undefined) {
+      await mkdir(dirname(LEDGER), { recursive: true })
+      await writeFile(LEDGER, legacy, 'utf8')
+    }
+    return parseLedger(legacy)
+  }
   try {
-    const parsed = JSON.parse(await readFile(LEDGER, 'utf8'))
+    return parseLedger(await readFile(LEDGER, 'utf8'))
+  } catch {
+    return { replies: {} }
+  }
+}
+
+/**
+ * Read one ledger document.
+ *
+ * @param {string} text - the file contents.
+ * @returns {{replies: Record<string, {at: string, text: string}>}} the replies it holds.
+ */
+function parseLedger(text) {
+  try {
+    const parsed = JSON.parse(text)
     return { replies: parsed?.replies ?? {} }
   } catch {
     return { replies: {} }
@@ -413,7 +471,7 @@ function lineOf(message, quote, label, agentReply = false) {
 /** Open the transport for one command. */
 async function connect() {
   if (!Number.isFinite(config.apiId) || typeof config.apiHash !== 'string' || config.apiHash === '') {
-    fail('缺少 api_id / api_hash：在 state/telegram.env 写入 TG_API_ID / TG_API_HASH')
+    fail('缺少 api_id / api_hash：在插件页的 Telegram 卡片填一次（凭据 TG_API_ID / TG_API_HASH），或设置 DSH_TG_API_ID / DSH_TG_API_HASH')
   }
   const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }
   const transport = new TeleprotoTransport(config, { logger })
@@ -463,6 +521,13 @@ function peerOf(chatId: string | number): number {
  */
 function isRestrictMode(value): value is 'mute' | 'kick' | 'release' {
   return value === 'mute' || value === 'kick' || value === 'release'
+}
+
+// Answer a missing or unknown subcommand before opening a connection: the usage line is the whole
+// answer, and connecting first made a typo cost a full MTProto handshake.
+if (!(COMMANDS as readonly string[]).includes(command)) {
+  process.stderr.write(`用法：${COMMANDS.join(' | ')}（参数见文件头）\n`)
+  process.exit(command === undefined ? 0 : 1)
 }
 
 const transport = await connect()
@@ -520,14 +585,22 @@ try {
       buffer = []
     }
     let title = String(chatId)
+    // `total` is what was asked for; `reachedStart` is the only thing that says whether older
+    // messages exist beyond this window, which `read >= total` never could.
+    let reachedStart = false
     while (read < total) {
+      const want = Math.min(2000, total - read)
       const page = await transport.messages({
         chatId: peerOf(chatId),
-        limit: Math.min(2000, total - read),
+        limit: want,
         fromSelf,
         ...(cursor === undefined ? {} : { beforeId: cursor }),
       })
-      if (page.messages.length === 0) break
+      if (page.messages.length === 0) {
+        reachedStart = true
+        break
+      }
+      if (page.messages.length < want) reachedStart = true
       if (page.messages[0].chat?.title) title = page.messages[0].chat.title
       for (const message of page.messages) {
         buffer.push(message)
@@ -538,11 +611,11 @@ try {
       process.stderr.write(`[read] ${read}/${total} parts=${parts.length}\n`)
     }
     await flush()
-    const hasMore = read >= total
     await writeFile(join(dir, 'index.json'), `${JSON.stringify({
       chat: { id: chatId, title },
-      total: read,
-      hasMore,
+      read,
+      requested: total,
+      reachedStart,
       chunkSize,
       order: 'parts run oldest to newest; every part is chronological',
       parts,
@@ -884,7 +957,7 @@ try {
         : file.mime.includes('gif') ? 'gif'
           : file.mime.includes('webm') ? 'webm'
             : file.mime.includes('mp4') ? 'mp4' : 'bin'
-    const out = flag('out', join(ROOT, 'state', 'media', `${file.name}.${extension}`))
+    const out = flag('out', join(STATE_DIR, 'media', `${file.name}.${extension}`))
     await mkdir(dirname(resolve(String(out))), { recursive: true })
     await writeFile(resolve(String(out)), file.data)
     // Only a sticker advertises an emoji; a saved GIF's file carries none.
@@ -966,7 +1039,7 @@ try {
     }
     const label = useAll ? `跨 ${targets.length} 个会话` : targets[0].title
     const profile = buildStyleProfile(samples, label)
-    const outPath = flag('out', join(ROOT, 'state', 'style', 'default.md'))
+  const outPath = flag('out', join(STATE_DIR, 'style', 'default.md'))
     const target = resolve(String(outPath))
     await mkdir(dirname(target), { recursive: true })
     await writeFile(target, profile, 'utf8')
@@ -1075,7 +1148,7 @@ try {
           : file.mime.includes('webm') ? 'webm'
             : file.mime.includes('mp4') ? 'mp4'
               : file.mime.includes('jpeg') ? 'jpg' : 'bin'
-    const out = flag('out', join(ROOT, 'state', 'media', `${idArg}.${extension}`))
+    const out = flag('out', join(STATE_DIR, 'media', `${idArg}.${extension}`))
     await mkdir(dirname(resolve(String(out))), { recursive: true })
     await writeFile(resolve(String(out)), file.data)
     if (json) {
@@ -1084,7 +1157,7 @@ try {
       console.log(`${resolve(String(out))} ${file.mime} ${file.size} bytes`)
     }
   } else {
-    fail('用法：chats | read | stats | mentions | message | admins | media | send | reply | edit | delete | forward | stickers | gifs | send-sticker | send-gif（见文件头）')
+      fail(`用法：${COMMANDS.join(' | ')}（参数见文件头）`)
   }
 } finally {
   await transport.stop()
