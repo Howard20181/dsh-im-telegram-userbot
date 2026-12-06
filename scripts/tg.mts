@@ -12,7 +12,7 @@
  *   node scripts/tg.mjs admins --chat <id|@username> [--json]
  *   node scripts/tg.mjs mentions --chat <id|@username> [--limit N] [--json]
  *   node scripts/tg.mjs stats --chat <id|@username> [--limit N] [--json]
- *   node scripts/tg.mjs media --chat <id|@username> --id ID [--out PATH] [--json]
+ *   node scripts/tg.mjs media --chat <id|@username> (--id ID | --ids ID,ID) [--out PATH] [--json]
  *   node scripts/tg.mjs send --chat <id|@username> (--text "…" | --text-file PATH | --file PATH) [--kind photo|animation|sticker|document] [--send]
  *   node scripts/tg.mjs reply --chat <id|@username> --id ID (--text "…" | --text-file PATH | --file PATH) [--send]
  *   node scripts/tg.mjs edit --chat <id|@username> --id ID (--text "…" | --text-file PATH) [--send]
@@ -1158,21 +1158,53 @@ try {
     }
   } else if (command === 'media') {
     const chatId = chatIdOf(chatArg)
-    if (idArg === undefined || idArg === true) fail('需要 --id <消息编号>')
-    const file = await reader.download({ chatId, messageId: Number(idArg) })
-    const extension = file.mime.includes('webp') ? 'webp'
-      : file.mime.includes('png') ? 'png'
-        : file.mime.includes('gif') ? 'gif'
-          : file.mime.includes('webm') ? 'webm'
-            : file.mime.includes('mp4') ? 'mp4'
-              : file.mime.includes('jpeg') ? 'jpg' : 'bin'
-    const out = flag('out', join(STATE_DIR, 'media', `${idArg}.${extension}`))
-    await mkdir(dirname(resolve(String(out))), { recursive: true })
-    await writeFile(resolve(String(out)), file.data)
-    if (json) {
-      console.log(JSON.stringify({ path: resolve(String(out)), mime: file.mime, size: file.size }, null, 2))
+    const outFlag = flag('out', undefined)
+    const idsFlag = flag('ids', undefined)
+    const save = async (messageId) => {
+      const file = await reader.download({ chatId, messageId: Number(messageId) })
+      const extension = file.mime.includes('webp') ? 'webp'
+        : file.mime.includes('png') ? 'png'
+          : file.mime.includes('gif') ? 'gif'
+            : file.mime.includes('webm') ? 'webm'
+              : file.mime.includes('mp4') ? 'mp4'
+                : file.mime.includes('jpeg') ? 'jpg' : 'bin'
+      const out = outFlag === undefined || outFlag === true
+        ? join(STATE_DIR, 'media', `${messageId}.${extension}`)
+        : join(String(outFlag), `${messageId}.${extension}`)
+      await mkdir(dirname(resolve(out)), { recursive: true })
+      await writeFile(resolve(out), file.data)
+      return { path: resolve(out), mime: file.mime, size: file.size }
+    }
+    if (idsFlag !== undefined && idsFlag !== true) {
+      // A summary run needs every picture of a window, and one connection per message would make
+      // that minutes of handshakes: one call takes the whole list and skips what the platform no
+      // longer serves.
+      const wanted = String(idsFlag).split(',').map(part => part.trim()).filter(part => part !== '')
+      if (wanted.length === 0) fail('--ids 需要逗号分隔的消息编号')
+      let saved = 0
+      for (const messageId of wanted) {
+        try {
+          const result = await save(messageId)
+          saved += 1
+          if (json) {
+            console.log(JSON.stringify({ id: Number(messageId), ...result }))
+          } else {
+            console.log(`${result.path} ${result.mime} ${result.size} bytes`)
+          }
+        } catch (error) {
+          process.stderr.write(`[skip] #${messageId}：${error instanceof Error ? error.message : String(error)}\n`)
+        }
+      }
+      process.stderr.write(`[media] ${saved}/${wanted.length} 个文件已落地\n`)
+    } else if (idArg === undefined || idArg === true) {
+      fail('需要 --id <消息编号> 或 --ids <编号,编号>')
     } else {
-      console.log(`${resolve(String(out))} ${file.mime} ${file.size} bytes`)
+      const result = await save(idArg)
+      if (json) {
+        console.log(JSON.stringify(result, null, 2))
+      } else {
+        console.log(`${result.path} ${result.mime} ${result.size} bytes`)
+      }
     }
   } else {
       fail(`用法：${COMMANDS.join(' | ')}（参数见文件头）`)
