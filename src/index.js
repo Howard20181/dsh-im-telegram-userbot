@@ -9,5 +9,4 @@
  * `npm run build` produces the re-exported modules. This file needs no build step.
  */
 
-export { default } from '../lib/index.js'
 export * from '../lib/index.js'

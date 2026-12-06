@@ -4,7 +4,7 @@
 
 - 引用基准：`deepseek-harness`（下称 DSH 仓库）。所有 `路径:行号` 都相对该仓库根，行号取自 2026-11-29 的 checkout；DSH 是 pre-stable 项目，升级后需重新核对。
 - 术语：**core** = `@deepseek-ai/cordis-plugin-im-core`（`vendor/im/core`，Satori 内核，提供 `Bot`/`Adapter`/元素树/流水线）；**host** = `@deepseek-ai/dsh-im`（`packages/experimental/im`，提供入库、`im/message` 瀑布、会话托管、`im_*` 工具）。
-- 本项目的形态（见 `README.md`）：`src/` 是 Cordis 插件、`TelegramBot extends Adapter`、与 dsh-im 同进程；MTProto 由 teleproto 在同一进程内实现（`src/transport/teleproto.ts`），没有跨进程桥。
+- 本项目的形态（见 `README.md`）：`src/` 是 Cordis 插件、与 dsh-im 同进程；MTProto 由官方适配器 `@deepseek-ai/cordis-plugin-im-adapter-telegram` 在同一进程内实现，本包把它作为子插件挂载，并只挑选账号、提供其 grant 的会话串、扫码登录与插件页卡片。
 - 本文只写契约与结论，不复述实现细节；需要看样板时对照 `vendor/im/adapter-qq`（无编辑、有被动回复）和 `vendor/im/adapter-lark`（有编辑、有线程、有卡片）。
 
 ---
@@ -261,7 +261,7 @@ ctx.im.stream(...)  ──▶ bot.stream(target, options)   send.ts:230-280（�
 - 解析：`ctx.http` 的 `http/fetch` 钩子识别 `satori:` → `Satori.handleInternalRoute`（`vendor/im/core/src/index.ts:146-198`、`index.ts:256-267`），用正则 `/^([^/]+)\/([^/]+)(\/.+)$/` 切出 `platform`/`selfId`/`path`，按 `${platform}:${selfId}` 在 `ctx.bots` 里找 bot（`index.ts:233-250`），先走 bot 自己的路由表，再走全局路由表。
 - 适配器注册：`bot.defineInternalRoute('/messages/:id/resources/:key', cb)`（`vendor/im/core/src/bot.ts:911-913`），回调拿到的 `Request` 有 `params`/`query`/`signal`（Lark 的用法：`vendor/im/adapter-lark/src/bot.ts:118-128`）。
 - 内置路由可直接用：`/_tmp/:id`（临时对象）和 `/_api/:name`（把 `bot.internal` 上的方法暴露成 JSON-RPC 风格）（`vendor/im/core/src/index.ts:202-230`）。
-- **对适配器的影响**：内部路由必须把传输层的下载流**以流式 `Response` 返回**（不要先读成全量再包），否则 core 的 `readBounded` 看不到 `content-length`，也无法在超限时取消（`vendor/im/core/src/resource.ts:490-530`、`vendor/im/README.md:37`）。
+- **对适配器的影响**：内部路由必须把下载流**以流式 `Response` 返回**（不要先读成全量再包），否则 core 的 `readBounded` 看不到 `content-length`，也无法在超限时取消（`vendor/im/core/src/resource.ts:490-530`、`vendor/im/README.md:37`）。
 
 ### 5.4 `im_read_image` / `im_read_file` 走哪条路
 
@@ -379,13 +379,13 @@ ctx.im.stream(...)  ──▶ bot.stream(target, options)   send.ts:230-280（�
 | # | 冲突 | 具体机制 | 建议 |
 | --- | --- | --- | --- |
 | 1 | **`isBot` 语义** | host 保存自己发出的消息时硬编码 `isBot: true`（`packages/experimental/im/src/intake.ts:273`）；`Login.user.isBot` 由适配器给（`protocol.ts:23-28`）。userbot 的「自己」是一个人 | 适配器侧 `user.isBot = false`；**不要**让任何逻辑依赖 `isBot` 区分「agent 发言」与「人发言」，只依赖 `sender.self`（`intake.ts:646`）与 `via: 'self'`（`intake.ts:281`） |
-| 2 | **`selfId` 是自然人账号** | 入站/出站/资源 URL 都靠它；但用户可能同时在别的客户端用同一账号发言 | 属于预期行为：`sender.id === selfId` 一律丢（`intake.ts:155`），所以「同一账号在手机上手动发的消息」不会被 agent 看到。若要看到，必须在传输层加标记并放宽这条规则——但那会破坏「自己发的消息不入库」的不变量，不建议 |
+| 2 | **`selfId` 是自然人账号** | 入站/出站/资源 URL 都靠它；但用户可能同时在别的客户端用同一账号发言 | 属于预期行为：`sender.id === selfId` 一律丢（`intake.ts:155`），所以「同一账号在手机上手动发的消息」不会被 agent 看到。要改这一点得破坏「自己发的消息不入库」的不变量，不建议 |
 | 3 | **群聊里看得太多** | userbot 收到群内**所有**消息，而 `addressed` 只认 `direct` 或 `mentions.self`（`intake.ts:651`）；默认 `store: 'all'` 会把整群灌进 store 与模型 | 生产配置用 `store: 'addressed'`（`config.ts:20`）+ 严格的 `users` 白名单（`api.ts:303-304`）；私聊也必须配 `users`，否则任何私聊对象都能驱动 agent |
 | 4 | **`im_reply` 的 quote 语义** | quote 要求「同 chat 已入库」，且平台 id 取 `aliases[0] ?? message.id`（`send.ts:636-646`）。userbot 的 `reply_to_msg_id` 需要 chat 作用域，而 `message.id` 已按第 2 条加了命名空间 | 把命名空间做成**可解析的**（例如 `<peerId>:<msgId>`），`sendPayload` 里拆回来；或把平台 id 放 `aliases[0]`，让 `quoteId` 优先取它 |
 | 5 | **话题/线程** | `chat.type: 'topic'` 不参与 addressed；`Target.thread` 只在调用方显式给或 quote 带来时出现（`send.ts:338`、`api.ts:578-583`） | 论坛群统一 `chat.type = 'group'`，把 topic id 放 `thread`；`event.reply` 会默认带上 `thread`（`index.ts:441`），因此「在 topic 里答」是默认行为 |
-| 6 | **回执与 FloodWait** | `rate-limit` 只在 `published === 'no'` 或幂等时重试（`bot.ts:836-838`）；FloodWait 必须落到 `PlatformError('rate-limit', …, { retryAfterMs })`（`errors.ts:11-19`） | 传输层把 `FLOOD_WAIT_<n>` 的秒数映射成 `retryAfterMs`；普通限速按可重试处理 |
-| 7 | **媒体与权限** | 入站 `satori:` 源必须落在「接收该消息的 bot」路由下（`media-source.ts:204-209`）；userbot 的下载需要会话凭证，正是这条设计的用意 | 内部路由把 teleproto 下载流原样转出；传输层负责 `accessHash` 与会话上限 |
-| 8 | **单进程内的确认边界** | 适配器与传输层同进程，但 ACK 语义（第 0 节第 1 条）与 `published` 语义（第 4.4 节）仍取决于「平台是否接受」而不取决于「调用是否返回」 | 传输层只回 `sent`（平台给了消息 id）或抛错；`unknown` 只用于连接中断这类结果不明的情况 |
+| 6 | **回执与 FloodWait** | `rate-limit` 只在 `published === 'no'` 或幂等时重试（`bot.ts:836-838`）；FloodWait 必须落到 `PlatformError('rate-limit', …, { retryAfterMs })`（`errors.ts:11-19`） | 由官方适配器把 `FLOOD_WAIT_<n>` 的秒数映射成 `retryAfterMs`；普通限速按可重试处理 |
+| 7 | **媒体与权限** | 入站 `satori:` 源必须落在「接收该消息的 bot」路由下（`media-source.ts:204-209`）；userbot 的下载需要会话凭证，正是这条设计的用意 | 由适配器的 `/file/:fileId` 内部路由按 chat/message 重新解析文件引用并转出；它负责 `accessHash` 与会话上限 |
+| 8 | **单进程内的确认边界** | 适配器与平台客户端同进程，但 ACK 语义（第 0 节第 1 条）与 `published` 语义（第 4.4 节）仍取决于「平台是否接受」而不取决于「调用是否返回」 | 平台调用只回 `sent`（平台给了消息 id）或抛错；`unknown` 只用于连接中断这类结果不明的情况 |
 
 ---
 

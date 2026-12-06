@@ -22,6 +22,26 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+// The credential seam publishes these on the plugin context; a plugin that stores its own secrets
+// there listens for them without depending on the package that declares them, so the contract is
+// restated here.
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Committed change to one credential reference: a `set`, an `unset`, or an external edit.
+     * @param reference - the reference whose stored value changed.
+     * @mode emit
+     */
+    'credentials/reference-updated'(reference: string): void
+    /**
+     * Committed change to one stored record: a write, a delete, or an external edit.
+     * @param key - the `<scope>/<id>` record address that changed.
+     * @mode emit
+     */
+    'credentials/record-updated'(key: string): void
+  }
+}
+
 /** Credential reference holding the application id. */
 export const API_ID_REF = 'TG_API_ID'
 
@@ -53,11 +73,22 @@ export interface CredentialConfig {
   apiId?: string | number
   /** `api_hash` pinned in the row. */
   apiHash?: string
-  /**
-   * Directory the one-time legacy session import reads; the application credentials never come
-   * from it.
-   */
-  projectDir?: string
+}
+
+/** One stored record, as read back: a tagged payload with no value of its own. */
+export interface CredentialRecord {
+  /** Discriminant the writer chose; the store never interprets it. */
+  kind: string
+  /** What the writer stored; the store never interprets it. */
+  payload: unknown
+}
+
+/** One stored record's address and tag, without its value. */
+export interface CredentialRecordEntry {
+  /** `<scope>/<id>` record address. */
+  key: string
+  /** Discriminant the writer chose. */
+  kind: string
 }
 
 /** The harness credential service calls made by this package. */
@@ -70,6 +101,18 @@ export interface CredentialService {
   set(ref: string, value: string): Promise<void>
   /** @param ref - credential reference name. */
   unset(ref: string): Promise<void>
+  /** @param key - `<scope>/<id>` record address. @returns the record, if any. */
+  readRecord(key: string): Promise<CredentialRecord | undefined>
+  /** @returns every stored record's address and tag, values excluded. */
+  listRecords(): Promise<readonly CredentialRecordEntry[]>
+  /**
+   * @param key - `<scope>/<id>` record address.
+   * @param mutate - receives the current record and returns its replacement, or undefined to leave it.
+   * @returns the record after the write.
+   */
+  modifyRecord(key: string, mutate: (current: CredentialRecord | undefined) => Promise<CredentialRecord | undefined>): Promise<CredentialRecord | undefined>
+  /** @param key - `<scope>/<id>` record address. */
+  deleteRecord(key: string): Promise<void>
 }
 
 /**
@@ -135,16 +178,6 @@ async function resolveRef(ctx: ServiceContext | undefined, ref: string): Promise
   }
   const ambient = process.env[ref]
   return ambient === undefined || ambient === '' ? undefined : ambient
-}
-
-/**
- * Whether a context can reach the harness credential service.
- *
- * @param ctx - plugin context.
- * @returns true when `ctx.get('credentials')` answers with a service.
- */
-export function isCredentialService(ctx: ServiceContext | undefined): boolean {
-  return credentialService(ctx) !== undefined
 }
 
 /**

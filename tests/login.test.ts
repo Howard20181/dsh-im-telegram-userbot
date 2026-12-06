@@ -1,162 +1,97 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { LoginServer } from '../lib/login-server.js'
+import { grantKey, homeDcOf, isGrant, userAccountId, type TelegramGrant } from '../lib/grant.js'
+import { sessionStringFromGrant } from '../lib/session-string.js'
 import { LoginService } from '../lib/login-service.js'
-
-const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }
-
-/** The status the page renders, as the state machine reports it. */
-type LoginStatus = ReturnType<LoginService['status']>
+import { readStringSession, serializeBasicDcOption } from '@mtcute/core/utils.js'
 
 /**
- * A stand-in for the MTProto login state machine: every step settles at once and keeps its state
- * on the attempt's own fields, so no client is ever connected.
- */
-class FakeLogin extends LoginService {
-  constructor() {
-    super({ apiId: 1, apiHash: 'x', projectDir: '/tmp' }, logger)
-  }
-
-  override async start(phone: string | undefined): Promise<LoginStatus> {
-    if (!String(phone ?? '').startsWith('+')) throw new Error('手机号要用国际格式')
-    this.phone = String(phone ?? '')
-    this.state = 'code_sent'
-    return this.status()
-  }
-
-  override submitCode(code: string | undefined): LoginStatus {
-    if (this.state !== 'code_sent') throw new Error('当前没有等待验证码的登录')
-    this.state = code === '000000' ? 'failed' : 'authorized'
-    this.savedTo = `/tmp/${code}.txt`
-    if (this.state === 'failed') this.error = '验证码不正确'
-    return this.status()
-  }
-
-  override submitPassword(password: string | undefined): LoginStatus {
-    this.state = password === '' ? 'password_required' : 'authorized'
-    return this.status()
-  }
-}
-
-/** One JSON answer of the login API, as the page reads it. */
-interface LoginAnswer {
-  state?: string
-  message?: string
-  savedTo?: string
-}
-
-/**
- * The JSON body of one answer.
+ * One grant as the official store persists it.
  *
- * @param response - the answer.
- * @returns its parsed body.
+ * The data center entry is built by mtcute, the library that reads it back.
+ *
+ * @param options - data center id, address, port and key size.
+ * @returns the grant.
  */
-async function answerOf(response: Response): Promise<LoginAnswer> {
-  return await response.json() as LoginAnswer
-}
-
-/** Start a server over the fake login and return its origin plus a token-aware fetch. */
-async function serve() {
-  const server = new LoginServer(new FakeLogin(), logger)
-  const url = await server.start()
-  const origin = new URL(url).origin
-  const token = new URL(url).searchParams.get('token')
+function makeGrant({ dcId = 5, ip = '91.108.56.109', port = 443, keyBytes = 256, key = undefined } = {}): TelegramGrant {
+  const descriptor = Buffer.from(serializeBasicDcOption({ id: dcId, ipAddress: ip, port }))
   return {
-    server,
-    origin,
-    token,
-    get: (path, auth = true) => fetch(
-      auth ? `${origin}${path}?token=${token}` : `${origin}${path}`,
-      { headers: auth ? { Authorization: `Bearer ${token}` } : {} },
-    ),
-    post: (path, body) => fetch(`${origin}${path}`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    }),
+    v: 1 as const,
+    keys: { [String(dcId)]: key ?? Buffer.alloc(keyBytes, 7).toString('base64') },
+    kv: { dc_main: descriptor.toString('base64') },
   }
 }
 
-test('the page is served only with the token', async () => {
-  const site = await serve()
-  try {
-    const page = await site.get('/login')
-    assert.equal(page.status, 200)
-    assert.match(await page.text(), /登录新的 Telegram 账号/)
-    const denied = await site.get('/login', false)
-    assert.equal(denied.status, 401)
-  } finally {
-    await site.server.stop()
+test('a grant is read back as its home data center', () => {
+  const dc = homeDcOf(makeGrant())
+  assert.deepEqual(dc, { id: 5, ipAddress: '91.108.56.109', port: 443 })
+})
+
+test('a grant without a readable data center yields nothing', () => {
+  assert.equal(homeDcOf({ v: 1, keys: {}, kv: {} }), undefined)
+  const short: TelegramGrant = { v: 1, keys: {}, kv: { dc_main: Buffer.from([2, 5, 0]).toString('base64') } }
+  assert.equal(homeDcOf(short), undefined)
+})
+
+test('an IPv6 home data center yields nothing: the session format is IPv4 only', () => {
+  const descriptor = Buffer.from(serializeBasicDcOption({
+    id: 2,
+    ipAddress: '2001:67c:4e8:f002::a',
+    port: 443,
+    ipv6: true,
+  }))
+  const grant: TelegramGrant = {
+    v: 1,
+    keys: { '2': Buffer.alloc(256, 7).toString('base64') },
+    kv: { dc_main: descriptor.toString('base64') },
   }
+  assert.equal(homeDcOf(grant), undefined)
 })
 
-test('the phone, code and password endpoints drive the login', async () => {
-  const site = await serve()
-  try {
-    const started = await site.post('/v1/login/start', { phone: '+8613800000000' })
-    assert.equal(started.status, 200)
-    assert.equal((await answerOf(started)).state, 'code_sent')
-
-    const bad = await site.post('/v1/login/start', { phone: '138' })
-    assert.equal(bad.status, 400)
-    assert.match((await answerOf(bad)).message, /国际格式/)
-
-    const code = await site.post('/v1/login/code', { code: '12345' })
-    assert.equal((await answerOf(code)).state, 'authorized')
-
-    const status = await answerOf(await site.get('/v1/login'))
-    assert.equal(status.state, 'authorized')
-    assert.equal(status.savedTo, '/tmp/12345.txt')
-  } finally {
-    await site.server.stop()
-  }
+test('an account id is a user account id and keys the grant record', () => {
+  assert.equal(userAccountId(1000000001), 'telegram:user:1000000001')
+  assert.equal(grantKey('telegram:user:1000000001'), 'im-telegram-store/user-1000000001')
+  assert.throws(() => grantKey('telegram:default'), /not a user account id/)
 })
 
-test('a stopped server no longer answers', async () => {
-  const site = await serve()
-  await site.server.stop()
-  await assert.rejects(() => site.get('/login'))
+test('a login in progress keys its grant under the pending record', () => {
+  assert.equal(grantKey('telegram:pending'), 'im-telegram-store/pending')
 })
 
-test('the QR endpoint renders an svg of the current token, and 404s before one exists', async () => {
-  const login = new FakeLogin()
-  const server = new LoginServer(login, logger)
-  const url = await server.start()
-  const token = new URL(url).searchParams.get('token')
-  const origin = new URL(url).origin
-  try {
-    const missing = await fetch(`${origin}/v1/login/qr.svg?token=${token}`)
-    assert.equal(missing.status, 404)
-
-    const idle = login.status()
-    login.status = () => ({ ...idle, state: 'qr', qr: { url: 'tg://login?token=YWJj', expires: Date.now() + 30_000 } })
-    const image = await fetch(`${origin}/v1/login/qr.svg?token=${token}`)
-    assert.equal(image.status, 200)
-    assert.match(image.headers.get('content-type') ?? '', /svg/)
-    const svg = await image.text()
-    assert.match(svg, /^<svg/)
-    assert.ok(svg.length > 1000, 'a real QR matrix is much larger than an empty svg')
-  } finally {
-    await server.stop()
-  }
+test('a grant becomes the session string the official adapter names an account by', () => {
+  const session = sessionStringFromGrant(makeGrant(), 1000000001)
+  assert.ok(typeof session === 'string')
+  const parsed = readStringSession(session)
+  assert.equal(parsed.self?.userId, 1000000001)
+  assert.equal(parsed.primaryDcs.main.id, 5)
+  assert.equal(parsed.primaryDcs.main.ipAddress, '91.108.56.109')
+  assert.equal(parsed.primaryDcs.main.port, 443)
 })
 
-test('the page offers scanning first and the phone form as a fallback', async () => {
-  const site = await serve()
-  try {
-    const html = await (await site.get('/login')).text()
-    assert.match(html, /扫码/)
-    assert.match(html, /改用手机号登录/)
-    assert.match(html, /\/v1\/login\/qr\.svg/)
-  } finally {
-    await site.server.stop()
-  }
+test('a grant without a usable data center yields no session string', () => {
+  const grant = makeGrant()
+  grant.keys = {}
+  assert.equal(sessionStringFromGrant(grant, 1000000001), undefined)
+  assert.equal(sessionStringFromGrant(makeGrant(), 0), undefined)
 })
 
-test('the login service refuses a code nobody waits for', () => {
-  const service = new LoginService({ apiId: 1, apiHash: 'x', projectDir: '/tmp' }, logger)
-  assert.throws(() => service.submitCode('123'), /没有等待验证码/)
-  assert.throws(() => service.submitPassword('x'), /不需要两步验证密码/)
-  assert.equal(service.status().state, 'idle')
+test('only a version 1 grant with both maps is accepted', () => {
+  assert.equal(isGrant(makeGrant()), true)
+  assert.equal(isGrant({ v: 2, keys: {}, kv: {} }), false)
+  assert.equal(isGrant({ v: 1, keys: {}, kv: 'no' }), false)
+  assert.equal(isGrant(null), false)
+})
+
+test('an attempt reports its phase and never invents an account', () => {
+  const service = new LoginService({}, { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} })
+  const status = service.status()
+  assert.equal(status.state, 'idle')
+  assert.equal(status.me, null)
+  assert.equal(status.qr, null)
+})
+
+test('a password is refused when the attempt is not asking for one', async () => {
+  const service = new LoginService({}, { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} })
+  await assert.rejects(() => service.submitPassword('secret'), /不需要两步验证密码/)
 })

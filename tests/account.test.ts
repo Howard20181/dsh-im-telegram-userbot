@@ -3,8 +3,8 @@ import { test } from 'node:test'
 
 import { present, type ConnectorAccountCommand } from '../lib/account.js'
 
-/** A disconnected view with no prepared account and no sign-in page. */
-const account = (me, extra = {}) => ({ me, operation: null, result: null, error: '', accounts: [], canLogin: false, ...extra })
+/** A disconnected view with no stored account. */
+const account = (me, extra = {}) => ({ me, operation: null, result: null, error: '', accounts: [], ...extra })
 
 /**
  * The page operation one button starts.
@@ -16,7 +16,7 @@ function operationOf(command: ConnectorAccountCommand): string | undefined {
   return command.kind === 'start' ? command.operation : undefined
 }
 
-test('an account with no session offers only a check', () => {
+test('an account with no stored session offers only a check', () => {
   const display = present({ account: account(null) })
   assert.equal(display.phase, 'disconnected')
   assert.deepEqual(display.buttons.map(button => operationOf(button.command)), ['check'])
@@ -31,61 +31,44 @@ test('missing API credentials are reported as a note, not as a second button', (
   assert.match(display.notes.map(note => note.text.zh).join(' '), /点「配置」/)
 })
 
-test('a connected account reports who it is and the active account', () => {
+test('a connected account reports who it is and the account in effect', () => {
   const display = present({
     account: account(
       { id: 42, name: 'Alice', username: 'alice' },
-      { accounts: [{ name: 'main', path: 'x', active: true }, { name: 'work', path: 'y', active: false }] },
+      { accounts: [{ id: '42', active: true }, { id: '77', active: false }] },
     ),
   })
   assert.equal(display.phase, 'connected')
   assert.match(display.status.zh, /Alice/)
-  assert.deepEqual(display.buttons.map(button => operationOf(button.command)), ['switch:work', 'check'])
-  assert.deepEqual(display.notes.map(note => note.text.zh), ['@alice', '当前账号：main'])
+  assert.deepEqual(display.buttons.map(button => operationOf(button.command)), ['switch:77', 'check'])
+  assert.deepEqual(display.notes.map(note => note.text.zh), ['@alice', '当前账号：42'])
 })
 
-test('a connected account can still sign in another one', () => {
+test('the card has no sign-in operation: signing in happens on the row page', () => {
   const display = present({
-    account: account(
-      { id: 42, name: 'Alice', username: 'alice' },
-      { canSignInNewAccount: true, accounts: [{ name: 'main', path: 'x', active: true }] },
-    ),
+    account: account({ id: 42, name: 'Alice', username: 'alice' }, { accounts: [{ id: '42', active: true }] }),
   })
-  assert.deepEqual(display.buttons.map(button => operationOf(button.command)), ['login', 'check'])
-  assert.equal(display.buttons[0].label.zh, '登录新账号')
+  assert.deepEqual(display.buttons.map(button => operationOf(button.command)), ['check'])
 })
 
-test('a running sign-in offers the new-account page and a cancel', () => {
-  const display = present({
-    account: account(null, { canSignInNewAccount: true }),
-    operation: { id: 'op-3', kind: 'login', phase: 'connecting', cancellable: true, authorizationUrl: 'http://127.0.0.1:1/login?token=t' },
-  })
-  assert.equal(display.phase, 'connecting')
-  assert.equal(display.buttons[0].label.zh, '打开登录新账号页')
-  assert.deepEqual(display.buttons.map(button => button.command.kind), ['open', 'cancel'])
+test('an account without a username shows no username note', () => {
+  const display = present({ account: account({ id: 42, name: 'Alice', username: '' }, { accounts: [{ id: '42', active: true }] }) })
+  assert.deepEqual(display.notes.map(note => note.text.zh), ['当前账号：42'])
 })
 
-test('a running switch shows what it is switching to and no buttons', () => {
+test('a running switch shows the account being recorded and no buttons', () => {
   const display = present({
     account: account(null),
-    operation: { id: 'op-1', kind: 'switch:work', phase: 'connecting', cancellable: false },
+    operation: { id: 'op-1', kind: 'switch:77', phase: 'connecting', cancellable: false },
   })
   assert.equal(display.phase, 'connecting')
-  assert.equal(display.status.zh, '正在切换到 work')
-  assert.deepEqual(display.buttons, [])
-})
-
-test('a running switch offers no authorization page', () => {
-  const display = present({
-    account: account(null, { canSignInNewAccount: true }),
-    operation: { id: 'op-2', kind: 'switch:work', phase: 'connecting', cancellable: false },
-  })
+  assert.equal(display.status.zh, '正在记录账号 77')
   assert.deepEqual(display.buttons, [])
 })
 
 test('an error is reported as the section failure', () => {
-  const display = present({ account: { ...account(null), error: '会话未登录' } })
-  assert.equal(display.failure.text.zh, '会话未登录')
+  const display = present({ account: { ...account(null), error: '账号 42 的授权记录没有可用的主数据中心或密钥' } })
+  assert.match(display.failure.text.zh, /没有可用的主数据中心/)
 })
 
 test('an empty catalog explains how to prepare one', () => {
