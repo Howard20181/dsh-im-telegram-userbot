@@ -7,7 +7,7 @@
  *
  * Usage:
  *   node scripts/tg.mjs chats [--unread] [--limit N] [--json]
- *   node scripts/tg.mjs read --chat <id|@username> [--limit N] [--unread] [--chunk N --out DIR] [--before ID] [--after ID] [--json]
+ *   node scripts/tg.mjs read --chat <id|@username> [--limit N] [--unread] [--chunk N --out DIR [--media]] [--before ID] [--after ID] [--json]
  *   node scripts/tg.mjs message --chat <id|@username> --id ID [--json]
  *   node scripts/tg.mjs admins --chat <id|@username> [--json]
  *   node scripts/tg.mjs mentions --chat <id|@username> [--limit N] [--json]
@@ -340,16 +340,28 @@ function compactLine(message) {
   const marks = []
   if (message.replyToId !== undefined) marks.push(`↩${message.replyToId}`)
   if (message.quoted) marks.push(`「${String(message.quoted).slice(0, 40)}」`)
-  if (message.media) marks.push(`[${message.media.kind}]`)
+  if (message.media) marks.push(`[${mediaNote(message.media)}]`)
   if (message.agentReply) marks.push('{agent}')
   return `${stamp} #${message.id} ${who}: ${body}${marks.length === 0 ? '' : ` ${marks.join(' ')}`}`
 }
 
-/** Media as one short bracket. */
+/** Media as one short bracket: kind, the name the sender gave it, and its size. */
 function mediaNote(media) {
   if (media === null || media === undefined) return ''
   const size = typeof media.size === 'number' ? `${Math.round(media.size / 1024)}KB` : ''
-  return [media.kind, media.mime ?? '', size].filter(Boolean).join(' ')
+  const name = typeof media.fileName === 'string' && media.fileName !== '' ? `name:${media.fileName}` : ''
+  return [media.kind, name, size].filter(Boolean).join(' ')
+}
+
+/** File extension the platform's mime type implies. */
+function extensionOf(mime) {
+  if (mime.includes('webp')) return 'webp'
+  if (mime.includes('png')) return 'png'
+  if (mime.includes('gif')) return 'gif'
+  if (mime.includes('webm')) return 'webm'
+  if (mime.includes('mp4')) return 'mp4'
+  if (mime.includes('jpeg') || mime.includes('jpg')) return 'jpg'
+  return 'bin'
 }
 
 /** MIME by file extension, for the upload the platform needs before a file can be sent. */
@@ -549,6 +561,9 @@ try {
     }
     const beforeFlag = flag('before', undefined)
     let cursor = beforeFlag === undefined || beforeFlag === true ? undefined : Number(beforeFlag)
+    const withMedia = flag('media', false) === true
+    const mediaDir = join(dir, 'media')
+    const mediaPaths = new Map()
     const parts = []
     let buffer = []
     let read = 0
@@ -558,7 +573,14 @@ try {
       buffer.sort((left, right) => left.id - right.id)
       const name = `part-${String(parts.length + 1).padStart(3, '0')}.md`
       const header = `# 第 ${parts.length + 1} 段 (#${buffer[0].id} .. #${buffer.at(-1).id})\n\n`
-      await writeFile(join(dir, name), header + buffer.map(compactLine).join('\n') + '\n', 'utf8')
+      // A picture sits on the line after its message, so a reader walks text and media in the order
+      // the chat had them instead of fetching a burst of images in one request.
+      const lines = buffer.map(message => {
+        const line = compactLine(message)
+        const path = mediaPaths.get(message.id)
+        return path === undefined ? line : `${line}\n![](${path})`
+      })
+      await writeFile(join(dir, name), header + lines.join('\n') + '\n', 'utf8')
       parts.push({
         file: name,
         from: buffer[0].id,
@@ -568,6 +590,29 @@ try {
         toTime: new Date(buffer.at(-1).date).toISOString().slice(0, 16).replace('T', ' '),
       })
       buffer = []
+    }
+    /** Land the media of one page next to its part and remember where each picture went. */
+    const fetchMedia = async (messages) => {
+      if (!withMedia) return
+      for (const message of messages) {
+        const media = message.media
+        if (media === null || media === undefined) continue
+        if (media.kind === 'sticker') continue
+        try {
+          const file = await guarded(() => reader.download({ chatId, messageId: message.id }))
+          // Keep the name the sender gave the file; a document called bootlog.tar.gz says more than
+          // 2785066.bin does. Anything a markdown link cannot carry becomes an underscore.
+          const given = typeof media.fileName === 'string' && media.fileName !== ''
+            ? media.fileName.replace(/[^\w.-]+/g, '_')
+            : ''
+          const name = given === '' ? `${message.id}.${extensionOf(file.mime)}` : `${message.id}-${given}`
+          await mkdir(mediaDir, { recursive: true })
+          await writeFile(join(mediaDir, name), file.data)
+          mediaPaths.set(message.id, `media/${name}`)
+        } catch (error) {
+          process.stderr.write(`[skip] #${message.id} 的媒体取不到：${error instanceof Error ? error.message : String(error)}\n`)
+        }
+      }
     }
     let title = String(chatId)
     // `total` is what was asked for; `reachedStart` is the only thing that says whether older
@@ -601,6 +646,7 @@ try {
         }
         if (page.messages.length < want) reachedStart = true
         if (page.messages[0].chat?.title) title = page.messages[0].chat.title
+        await fetchMedia(page.messages)
         buffer = [...page.messages]
         read += page.messages.length
         cursor = Math.min(...page.messages.map(message => message.id))

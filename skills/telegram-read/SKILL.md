@@ -43,12 +43,12 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 | 命令 | 用途 |
 |---|---|
 | `chats [--unread] [--limit N] [--json]` | 列会话，带 `unread=` / `mentions=` 计数和 `t.me` 标识 |
-| `read --chat <id\|@username> [--limit N] [--unread] [--from-me] [--before ID] [--after ID] [--json]` | 读消息，按时间正序，带发送者归因 |
+| `read --chat <id\|@username> [--limit N] [--unread] [--from-me] [--chunk N --out DIR [--media]] [--before ID] [--after ID] [--json]` | 读消息，按时间正序，带发送者归因；`--chunk` 落盘分片，`--media` 把图按原顺序嵌进分片 |
 | `stats --chat <id> [--limit N] [--json]` | 只看结构：条数、时间跨度、活跃发言人、每日量、媒体构成 |
 | `mentions --chat <id> [--limit N] [--json]` | 未读里 @ 自己的消息 |
 | `message --chat <id> --id ID [--json]` | 单条消息 |
 | `admins --chat <id> [--json]` | 管理员列表与各自头衔 |
-| `media --chat <id> --id ID [--out PATH] [--json]` | 把该条消息的媒体存到本地 |
+| `media --chat <id> (--id ID \| --ids ID,ID) [--out PATH] [--json]` | 把该条（或若干条）消息的媒体存到本地 |
 | `send --chat <id> (--text "…" \| --text-file PATH \| --file PATH) [--kind photo\|animation\|sticker\|document] [--send]` | 发文字或文件；不带 `--send` 只回显 |
 | `reply --chat <id> --id ID (--text "…" \| --text-file PATH \| --file PATH) [--send]` | 回复某条消息 |
 | `edit --chat <id> --id ID (--text "…" \| --text-file PATH) [--send]` | 改自己发过的消息（编号不变，显示「已编辑」） |
@@ -79,10 +79,31 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 
 1. **找目标**：`chats --unread --limit 30`。没点名会话时，把有未读的行给用户挑。
 2. **看规模**：`stats --chat … --limit 1000` 先看得出结构和时间跨度，再决定读多少。
-3. **读**：`read --chat -100… --limit 200 --unread`。
+3. **读**：`read --chat -100… --limit 200 --unread`；要连图一起看时加 `--chunk N --out 目录 --media`（见下节）。
 4. **分主题归纳**：按话题归并，标出结论、待办、争论点；不要逐条复述。
 5. **指路**：每条要点附该消息的 `t.me` 链接，用户点开就跳到原文。
 6. **补上下文**：要点里出现 `{reply-to:#N}` 但摘要不足时，用 `message --chat … --id N` 取原文。
+
+### 图片必须随文读，不能批量读
+
+**图要落在文本里、按消息原本的顺序读。** `read --chunk … --media` 会把媒体的下载和转录放在同一遍
+里，分片文件长这样：
+
+```
+12-06 16:18 #2792912 时代少年团庄强:  [animation]
+![](media/2792912.mp4)
+12-06 16:21 #2792913 zako: 会日语吗
+```
+
+每个分片的 `media/` 目录放这一段的图，`![]()` 就插在它那条消息的下一行。子智能体拿到分片后
+**从上往下顺着读**，遇到图就看一眼——请求里图少、又分散在正文之间，不会撞单次请求的图像配额。
+
+**不要**先把几百张图批量落地再集中 `read_image`：那是一个请求里塞几十张图，超出单次请求的图像
+配额后被静默丢弃，只返回尺寸元数据，你会以为「看不清」而实际上根本没渲染。实测 6 个智能体各看
+70 张，只有 40–45 张真正渲染出来，就是这么丢的。
+
+- 表情贴纸（`[sticker]`）默认不下载，它是反应噪声；需要时单独 `media --id` 取。
+- 一次请求只读一个分片，读不完再读下一个，不要并发多开。
 
 ### 上千上万条怎么处理
 
@@ -103,7 +124,7 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 2. **一条命令读完并落盘**：
 
    ```powershell
-   node $tg read --chat -100… --unread --chunk 1200 --out "$env:USERPROFILE\telegram-dumps\某群"
+   node $tg read --chat -100… --unread --chunk 1200 --out "$env:USERPROFILE\telegram-dumps\某群" --media
    ```
 
    `--unread` 不带 `--limit` 时自动取全部未读（上限 30000），`--chunk` 让它边读边写
@@ -134,7 +155,9 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
    `https://t.me/c/<内部频道id>/<消息id>` 即可给出链接，不用另开连接回查；
    `index.json` 在分片写完后落下；读取中途崩溃时也会写一份，描述已经落盘的部分。
    分片整体从新到旧，每个分片内部按时间正序；一次请求就是一页，所以分片边界不会出现时间上割裂的消息；
-3. 每个 part 约 1200 条、80KB，正好适合一个子智能体读；
+3. 每个 part 约 1200 条、80KB，正好适合一个子智能体读；带 `--media` 时同一分片还带一个
+   `media/` 目录，图以 `![]()` 的形式插在各自消息的下一行，子智能体顺着读就能图文一起看
+   （表情贴纸不下载）；
 4. 派 `subagent`，每人认领 2–3 个连续 part（保持话题连贯），要求输出「话题 / 结论 / 待办 /
    关键消息链接」，**只读文件、不连 Telegram**；
 5. 主会话合并、去重、按主题重排；
@@ -147,13 +170,33 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 
 ## 图片与表情包
 
-`read` 只给出媒体类型和大小，要看清内容需要先落地再看：
+### 首选：让图跟着正文一起落盘
 
-```powershell
-node $tg media --chat -100… --id 2971127
+总结一个窗口时用 `read --chunk … --media`，一次把文字和媒体都取回来，分片里图就贴在那条消息的
+下一行（格式见上一节）。文件落在分片目录的 `media/` 下，命名是 `<消息id>.<扩展名>`；发送者给了
+文件名的文档用 `<消息id>-<原文件名>`，例如 `media/2785066-bootlog.tar.gz`，比 `2785066.bin` 有用。
+
+分片里的媒体标记会带上发送者给的文件名和大小：
+
+```
+12-01 17:05 #2785066 mhmrdd (@mhmrdd99): log抓取模块 要求Magisk 20.4+… [document name:bootlog.tar.gz 917KB]
 ```
 
-输出绝对路径后，用 `read_image` 打开它。
+照片天然没有文件名（Telegram 一律重编码成 JPEG），文件名只对文档、音频、视频有意义。
+
+**图注（caption）就是那条消息的正文**，不是单独字段：一张配文「害怕」的截图会写成
+`... 害怕 [photo 236KB]`，图和文一起读才对得上。
+
+### 单张补看
+
+已知某条消息要看内容时，才单点取：
+
+```powershell
+node $tg media --chat -100… --id 2971127          # 单张，默认落到 $DSH_HOME\telegram-userbot\media\
+node $tg media --chat -100… --ids 1,2,3 --out D:\tmp   # 若干张，一次连接下完
+```
+
+输出绝对路径后用 `read_image` 打开。**一次请求里不要塞几十张**，见上一节的配额说明。
 
 | MIME | 怎么看 |
 |---|---|
