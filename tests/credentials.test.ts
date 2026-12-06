@@ -51,14 +51,14 @@ test('an api id is digits and an api hash is 32 hex characters', () => {
 
 test('credentials come from the harness store when it holds a pair', async () => {
   const service = provider({ [API_ID_REF]: ID, [API_HASH_REF]: HASH })
-  const resolved = await resolveApiCredentials(contextWith(service), { projectDir: '/nonexistent' })
+  const resolved = await resolveApiCredentials(contextWith(service), {})
   assert.deepEqual(resolved, { apiId: Number(ID), apiHash: HASH, source: 'credentials' })
 })
 
 test('a configured row wins over the store', async () => {
   const service = provider({ [API_ID_REF]: ID, [API_HASH_REF]: HASH })
   const resolved = await resolveApiCredentials(contextWith(service), {
-    projectDir: '/nonexistent', apiId: 7654321, apiHash: 'ffffffffffffffffffffffffffffffff',
+    apiId: 7654321, apiHash: 'ffffffffffffffffffffffffffffffff',
   })
   assert.equal(resolved.apiId, 7654321)
   assert.equal(resolved.source, 'config')
@@ -66,7 +66,7 @@ test('a configured row wins over the store', async () => {
 
 test('an unconfigured installation resolves to nothing rather than a partial pair', async () => {
   const service = provider({ [API_ID_REF]: ID })
-  const resolved = await resolveApiCredentials(contextWith(service), { projectDir: '/nonexistent' })
+  const resolved = await resolveApiCredentials(contextWith(service), {})
   assert.equal(resolved.apiId, undefined)
   assert.equal(resolved.source, 'none')
 })
@@ -90,7 +90,7 @@ test('storing without a credential service fails instead of silently doing nothi
 
 test('describe reports configuration without exposing values', async () => {
   const service = provider({ [API_ID_REF]: ID, [API_HASH_REF]: HASH })
-  const described = await describeApiCredentials(contextWith(service), { projectDir: '/nonexistent' })
+  const described = await describeApiCredentials(contextWith(service), {})
   assert.deepEqual(described, { configured: true, source: 'credentials', writable: true })
   assert.equal(JSON.stringify(described).includes(HASH), false)
 })

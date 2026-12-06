@@ -1,5 +1,5 @@
 /**
- * Read a Telegram account through the adapter's transport, for an agent that summarises chats.
+ * Read a Telegram account over MTProto, for an agent that summarises chats.
  *
  * The adapter itself only delivers messages the admission rules accept. Reading a whole
  * supergroup, walking back to where the unread window starts, resolving a quoted message, or
@@ -34,8 +34,9 @@
  *   node scripts/tg.mjs style [--chat <id|@username>] [--all] [--limit N] [--out PATH]
  *
  * Credentials come from `DSH_TG_API_ID` / `DSH_TG_API_HASH` when set, otherwise from
- * `TG_API_ID` / `TG_API_HASH` in `~/.dsh/.credentials.yaml`. The session is `TG_SESSIONS` /
- * `TG_ACTIVE_ACCOUNT` in that same document; nothing is read from `state/`.
+ * `TG_API_ID` / `TG_API_HASH` in `~/.dsh/.credentials.yaml`. The account is the grant record
+ * `im-telegram-store/user-<id>` of that same document — the one the official adapter authorizes
+ * with — and `TG_ACTIVE_ACCOUNT` picks it when several are stored; nothing is read from `state/`.
  *
  * Writes (reply ledger, media, style profiles) go to `$DSH_HOME/telegram-userbot` — or
  * `DSH_TG_STATE_DIR` — never into the package directory. `--out` resolves against the current
@@ -47,9 +48,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { TeleprotoTransport } from '../lib/transport/teleproto.js'
-import { resolveApiCredentialsForScript } from '../lib/credentials.js'
-import { resolveSessionForScript } from '../lib/sessions.js'
+import { connectTelegram } from './mtcute-client.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -146,18 +145,6 @@ const limit = Number(flag('limit', 100))
 const chatArg = flag('chat', undefined)
 const idArg = flag('id', undefined)
 
-// Same document the plugin reads, without the harness context: the environment wins when it names
-// a pair (CI), otherwise the DSH credential store answers.
-const resolved = resolveApiCredentialsForScript()
-const config = {
-  account: 'read',
-  apiId: process.env.DSH_TG_API_ID === undefined ? resolved.apiId : Number(process.env.DSH_TG_API_ID),
-  apiHash: process.env.DSH_TG_API_HASH ?? resolved.apiHash,
-  sessionValue: resolveSessionForScript().session,
-  projectDir: ROOT,
-  eventBuffer: 10,
-}
-
 /**
  * A link any Telegram client opens at that exact message.
  *
@@ -179,7 +166,7 @@ function messageLink(chat, messageId) {
 /**
  * Internal channel id of a marked supergroup id: `-100<channel>` means `channel = -id - 10^12`.
  *
- * @param {number} markedId - the marked chat id, as the transport reports it.
+ * @param {number} markedId - the marked chat id, as the platform reports it.
  * @returns {string|null} the channel id, or null when the chat has none.
  */
 function channelIdOf(markedId) {
@@ -450,16 +437,13 @@ function lineOf(message, quote, label, agentReply = false) {
   return `${parts.filter(Boolean).join(' ')}${notes.length > 0 ? ` {${notes.join(' | ')}}` : ''}${link === '' ? '' : ` ${link}`}`
 }
 
-/** Open the transport for one command. */
+/** Open the account for one command. */
 async function connect() {
-  if (!Number.isFinite(config.apiId) || typeof config.apiHash !== 'string' || config.apiHash === '') {
-    fail('缺少 api_id / api_hash：在插件页的 Telegram 卡片填一次（凭据 TG_API_ID / TG_API_HASH），或设置 DSH_TG_API_ID / DSH_TG_API_HASH')
+  try {
+    return await connectTelegram()
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error))
   }
-  const logger = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }
-  const transport = new TeleprotoTransport(config, { logger })
-  const status = await transport.start()
-  if (status.me === null) fail(status.error || '会话未授权')
-  return transport
 }
 
 /**
@@ -472,7 +456,7 @@ function fail(message): never {
   process.exit(1)
 }
 
-/** Resolve `--chat` into a number the transport accepts. */
+/** Resolve `--chat` into the peer the reader takes. */
 function chatIdOf(value) {
   if (value === undefined || value === true) fail('需要 --chat <id|@username>')
   const text = String(value)
@@ -483,20 +467,7 @@ function chatIdOf(value) {
 }
 
 /**
- * The peer a transport call takes.
- *
- * `--chat` may be a username, which teleproto resolves by name; the transport's published
- * signatures type the peer as a number although its entity lookup accepts either form.
- *
- * @param chatId - marked numeric id or username, as {@link chatIdOf} reports it.
- * @returns the same peer, typed as the transport declares it.
- */
-function peerOf(chatId: string | number): number {
-  return chatId as number
-}
-
-/**
- * Whether the value is a restriction mode the transport accepts.
+ * Whether the value is a restriction mode the platform accepts.
  *
  * @param value - candidate from `--mode`.
  * @returns true for `mute`, `kick` or `release`.
@@ -512,10 +483,10 @@ if (!(COMMANDS as readonly string[]).includes(command)) {
   process.exit(command === undefined ? 0 : 1)
 }
 
-const transport = await connect()
+const reader = await connect()
 try {
   if (command === 'chats') {
-    const { chats } = await transport.dialogs({ limit, unreadOnly: flag('unread', false) === true })
+    const { chats } = await reader.dialogs({ limit, unreadOnly: flag('unread', false) === true })
     if (json) {
       console.log(JSON.stringify({ chats }, null, 2))
     } else {
@@ -539,7 +510,7 @@ try {
     const limitFlag = flag('limit', undefined)
     let total = limit
     if (flag('unread', false) === true) {
-      const { chats } = await transport.dialogs({ limit: 200 })
+      const { chats } = await reader.dialogs({ limit: 200 })
       const row = chats.find(chat => String(chat.id) === String(chatId))
       const wanted = row === undefined ? limit : Math.max(row.unread, 1)
       total = limitFlag === undefined || limitFlag === true ? Math.min(wanted, 30000) : Math.min(limit, wanted)
@@ -572,8 +543,8 @@ try {
     let reachedStart = false
     while (read < total) {
       const want = Math.min(2000, total - read)
-      const page = await transport.messages({
-        chatId: peerOf(chatId),
+      const page = await reader.messages({
+        chatId,
         limit: want,
         fromSelf,
         ...(cursor === undefined ? {} : { beforeId: cursor }),
@@ -609,7 +580,7 @@ try {
     const limitFlag = flag('limit', undefined)
     let count = limit
     if (flag('unread', false) === true) {
-      const { chats } = await transport.dialogs({ limit: 200 })
+      const { chats } = await reader.dialogs({ limit: 200 })
       const row = chats.find(chat => String(chat.id) === String(chatId))
       // Without an explicit --limit, "unread" means all of it, not the default page size.
       const wanted = row === undefined ? limit : Math.max(row.unread, 1)
@@ -617,8 +588,8 @@ try {
     }
     const before = flag('before', undefined)
     const after = flag('after', undefined)
-    const page = await transport.messages({
-      chatId: peerOf(chatId),
+    const page = await reader.messages({
+      chatId,
       limit: count,
       fromSelf: flag('from-me', false) === true,
       ...(before === undefined || before === true ? {} : { beforeId: Number(before) }),
@@ -631,7 +602,7 @@ try {
       .map(message => message.replyToId)
     for (const id of new Set(missing)) {
       try {
-        const quoted = await transport.message({ chatId: peerOf(chatId), messageId: id })
+        const quoted = await reader.message({ chatId, messageId: id })
         quotes.set(id, quoted.message.text)
       } catch {
         // A deleted target leaves the quote empty; the reference itself is still reported.
@@ -639,7 +610,7 @@ try {
       }
     }
     // Attribution needs the admin list: a hidden poster is only named through their rank.
-    const admins = await transport.admins({ chatId: peerOf(chatId) }).then(result => result.admins).catch(() => [])
+    const admins = await reader.admins({ chatId }).then(result => result.admins).catch(() => [])
     const byRank = new Map()
     for (const admin of admins) {
       if (admin.rank === '') continue
@@ -715,8 +686,8 @@ try {
     }
   } else if (command === 'mentions') {
     const chatId = chatIdOf(chatArg)
-    const { messages } = await transport.mentions({ chatId: peerOf(chatId), limit })
-    const admins = await transport.admins({ chatId: peerOf(chatId) }).then(result => result.admins).catch(() => [])
+    const { messages } = await reader.mentions({ chatId, limit })
+    const admins = await reader.admins({ chatId }).then(result => result.admins).catch(() => [])
     const byRank = new Map()
     for (const admin of admins) {
       if (admin.rank === '') continue
@@ -745,7 +716,7 @@ try {
     }
   } else if (command === 'stats') {
     const chatId = chatIdOf(chatArg)
-    const page = await transport.messages({ chatId: peerOf(chatId), limit })
+    const page = await reader.messages({ chatId, limit })
     const messages = page.messages
     const bySender = new Map()
     const byDay = new Map()
@@ -794,7 +765,7 @@ try {
     }
   } else if (command === 'admins') {
     const chatId = chatIdOf(chatArg)
-    const { admins } = await transport.admins({ chatId: peerOf(chatId) })
+    const { admins } = await reader.admins({ chatId })
     if (json) {
       console.log(JSON.stringify({ admins }, null, 2))
     } else {
@@ -806,8 +777,8 @@ try {
   } else if (command === 'message') {
     const chatId = chatIdOf(chatArg)
     if (idArg === undefined || idArg === true) fail('需要 --id <消息编号>')
-    const { message } = await transport.message({ chatId: peerOf(chatId), messageId: Number(idArg) })
-    const admins = await transport.admins({ chatId: peerOf(chatId) }).then(result => result.admins).catch(() => [])
+    const { message } = await reader.message({ chatId, messageId: Number(idArg) })
+    const admins = await reader.admins({ chatId }).then(result => result.admins).catch(() => [])
     const byRank = new Map()
     for (const admin of admins) {
       if (admin.rank === '') continue
@@ -854,11 +825,11 @@ try {
       if (hasFile) {
         const target = resolve(String(filePath))
         const data = await readFile(target)
-        const uploaded = await transport.upload(data, { name: basename(target), mime: guessMime(target) })
+        const uploaded = await reader.upload(data, { name: basename(target), mime: guessMime(target) })
         mediaToken = uploaded.token
       }
-      const result = await transport.send({
-        chatId: peerOf(chatId),
+      const result = await reader.send({
+        chatId,
         text: caption,
         ...(mediaToken === undefined ? {} : { mediaToken, mediaKind: kind }),
         ...(replyTo === undefined ? {} : { replyTo }),
@@ -872,7 +843,7 @@ try {
   } else if (command === 'stickers') {
     const setName = flag('set', undefined)
     if (setName === undefined || setName === true) {
-      const { sets } = await transport.stickerSets()
+      const { sets } = await reader.stickerSets()
       if (json) {
         console.log(JSON.stringify({ sets }, null, 2))
       } else if (sets.length === 0) {
@@ -881,7 +852,7 @@ try {
         for (const set of sets) console.log(`${set.shortName}\t${set.count}\t${set.title}`)
       }
     } else {
-      const pack = await transport.stickers(String(setName))
+      const pack = await reader.stickers(String(setName))
       if (json) {
         console.log(JSON.stringify(pack, null, 2))
       } else {
@@ -892,7 +863,7 @@ try {
       }
     }
   } else if (command === 'gifs') {
-    const { gifs } = await transport.gifs()
+    const { gifs } = await reader.gifs()
     if (json) {
       console.log(JSON.stringify({ gifs }, null, 2))
     } else if (gifs.length === 0) {
@@ -911,7 +882,7 @@ try {
       console.log(`[dry-run] 将要把贴纸包 ${setName} 的第 ${index} 个贴纸发到 ${chatId}`)
       console.log('加 --send 才真正发送')
     } else {
-      const result = await transport.sendSticker({ chatId: peerOf(chatId), shortName: String(setName), index })
+      const result = await reader.sendSticker({ chatId, shortName: String(setName), index })
       const channel = channelIdOf(chatId)
       console.log(`已发送贴纸 messageId=${result.messageId}${channel === null ? '' : ` https://t.me/c/${channel}/${result.messageId}`}`)
     }
@@ -922,7 +893,7 @@ try {
       console.log(`[dry-run] 将要把收藏的第 ${index} 个动图发到 ${chatId}`)
       console.log('加 --send 才真正发送')
     } else {
-      const result = await transport.sendGif({ chatId: peerOf(chatId), index })
+      const result = await reader.sendGif({ chatId, index })
       const channel = channelIdOf(chatId)
       console.log(`已发送动图 messageId=${result.messageId}${channel === null ? '' : ` https://t.me/c/${channel}/${result.messageId}`}`)
     }
@@ -932,8 +903,8 @@ try {
     if (isSticker && (setName === undefined || setName === true)) fail('需要 --set <贴纸包 shortName>')
     const index = Number(flag('index', 0))
     const file = isSticker
-      ? await transport.stickerFile({ shortName: String(setName), index })
-      : await transport.gifFile({ index })
+      ? await reader.stickerFile({ shortName: String(setName), index })
+      : await reader.gifFile({ index })
     const extension = file.mime.includes('webp') ? 'webp'
       : file.mime.includes('png') ? 'png'
         : file.mime.includes('gif') ? 'gif'
@@ -952,7 +923,7 @@ try {
     }
   } else if (command === 'rights') {
     const chatId = chatIdOf(chatArg)
-    const rights = await transport.rights(peerOf(chatId))
+    const rights = await reader.rights(chatId)
     const granted = Object.keys(rights.rights)
     if (json) {
       console.log(JSON.stringify(rights, null, 2))
@@ -978,8 +949,8 @@ try {
       console.log(`[dry-run] 将对 ${userFlag} 在 ${chatId} 执行 ${mode}${untilSeconds > 0 ? `，${untilSeconds} 秒后自动解除` : '，永久'}`)
       console.log('加 --send 才真正执行')
     } else {
-      await transport.restrict({
-        chatId: peerOf(chatId),
+      await reader.restrict({
+        chatId,
         userId: String(userFlag),
         mode,
         ...(untilSeconds > 0 ? { until: untilSeconds } : {}),
@@ -994,7 +965,7 @@ try {
       console.log(`[dry-run] 将${unpin ? '取消置顶' : '置顶'} ${chatId} 的 #${idArg}`)
       console.log('加 --send 才真正执行')
     } else {
-      await transport.pin({ chatId: peerOf(chatId), messageId: Number(idArg), unpin, silent: flag('silent', false) === true })
+      await reader.pin({ chatId, messageId: Number(idArg), unpin, silent: flag('silent', false) === true })
       console.log(`已${unpin ? '取消置顶' : '置顶'} #${idArg}`)
     }
   } else if (command === 'mark-read') {
@@ -1007,7 +978,7 @@ try {
       console.log(`[dry-run] 将把 ${chatId} 的已读位置推进到 #${upTo}（更新的消息仍未读）`)
       console.log('加 --send 才真正执行')
     } else {
-      const result = await transport.markRead({ chatId: peerOf(chatId), maxId: upTo })
+      const result = await reader.markRead({ chatId, maxId: upTo })
       console.log(`已把 ${chatId} 的已读位置推进到 #${result.upTo}`)
     }
   } else if (command === 'style') {
@@ -1015,18 +986,18 @@ try {
     const useAll = flag('all', false) === true
     const targets = []
     if (useAll) {
-      const { chats } = await transport.dialogs({ limit: 12 })
+      const { chats } = await reader.dialogs({ limit: 12 })
       for (const chat of chats) targets.push({ id: chat.id, title: chat.title })
     } else {
       const chatId = chatIdOf(chatArg)
-      const { dialogs } = await transport.dialogs({ limit: 200 }).then(result => ({ dialogs: result.chats }))
+      const { dialogs } = await reader.dialogs({ limit: 200 }).then(result => ({ dialogs: result.chats }))
       const row = dialogs.find(chat => String(chat.id) === String(chatId))
       targets.push({ id: chatId, title: row?.title ?? String(chatId) })
     }
     const samples = []
     for (const target of targets) {
       try {
-        const page = await transport.messages({ chatId: target.id, limit: Math.min(limit, 300), fromSelf: true })
+        const page = await reader.messages({ chatId: target.id, limit: Math.min(limit, 300), fromSelf: true })
         for (const message of page.messages) samples.push({ text: message.text, date: message.date, chat: target.title })
       } catch {
         // A chat the account cannot read contributes nothing; the rest of the sample still counts.
@@ -1046,7 +1017,7 @@ try {
     }
   } else if (command === 'reactors') {
     const chatId = chatIdOf(chatArg)
-    const report = await transport.reactionReport({ chatId: peerOf(chatId), limit })
+    const report = await reader.reactionReport({ chatId, limit })
     if (json) {
       console.log(JSON.stringify(report, null, 2))
     } else {
@@ -1065,7 +1036,7 @@ try {
   } else if (command === 'reactions') {
     const chatId = chatIdOf(chatArg)
     if (idArg === undefined || idArg === true) fail('需要 --id <消息编号>')
-    const result = await transport.reactions({ chatId: peerOf(chatId), messageId: Number(idArg) })
+    const result = await reader.reactions({ chatId, messageId: Number(idArg) })
     if (json) {
       console.log(JSON.stringify(result, null, 2))
     } else if (result.counts.length === 0) {
@@ -1090,7 +1061,7 @@ try {
       console.log(String(body))
       console.log('加 --send 才真正修改')
     } else {
-      const result = await transport.edit({ chatId: peerOf(chatId), messageId: Number(idArg), text: String(body) })
+      const result = await reader.edit({ chatId, messageId: Number(idArg), text: String(body) })
       console.log(`已修改 messageId=${result.messageId}（原消息保留编号，群里显示「已编辑」）`)
     }
   } else if (command === 'delete') {
@@ -1105,7 +1076,7 @@ try {
       console.log(`[dry-run] 将要删除 ${chatId} 中的 ${targets.map(id => `#${id}`).join(', ')}（对所有人撤销）`)
       console.log('加 --send 才真正删除')
     } else {
-      const result = await transport.delete({ chatId: peerOf(chatId), messageIds: targets })
+      const result = await reader.delete({ chatId, messageIds: targets })
       const ledger = await readLedger()
       let changed = false
       for (const id of targets) {
@@ -1128,7 +1099,7 @@ try {
       console.log(`[dry-run] 将要把 ${fromChatId} 的 #${idArg} 转发到 ${toChatId}`)
       console.log('加 --send 才真正转发')
     } else {
-      const result = await transport.forward({ fromChatId: peerOf(fromChatId), toChatId: peerOf(toChatId), messageIds: [Number(idArg)] })
+      const result = await reader.forward({ fromChatId, toChatId, messageIds: [Number(idArg)] })
       const channel = channelIdOf(toChatId)
       const link = channel === null || result.messageIds.length === 0 ? '' : ` https://t.me/c/${channel}/${result.messageIds[0]}`
       console.log(`已转发 messageId=${result.messageIds.join(',')}${link}`)
@@ -1136,7 +1107,7 @@ try {
   } else if (command === 'media') {
     const chatId = chatIdOf(chatArg)
     if (idArg === undefined || idArg === true) fail('需要 --id <消息编号>')
-    const file = await transport.download({ chatId: peerOf(chatId), messageId: Number(idArg) })
+    const file = await reader.download({ chatId, messageId: Number(idArg) })
     const extension = file.mime.includes('webp') ? 'webp'
       : file.mime.includes('png') ? 'png'
         : file.mime.includes('gif') ? 'gif'
@@ -1155,5 +1126,5 @@ try {
       fail(`用法：${COMMANDS.join(' | ')}（参数见文件头）`)
   }
 } finally {
-  await transport.stop()
+  await reader.stop()
 }

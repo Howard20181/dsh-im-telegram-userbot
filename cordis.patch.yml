@@ -1,6 +1,13 @@
+# The Official Telegram adapter keeps the account's grant (its authorization keys) in the
+# credential store and its update cursors and peer cache in the `im_telegram` storage domain, so
+# this row inserts the store before itself. `isolate: { http: im }` puts the row in the IM bundle's
+# `http` scope: the adapter fetches `satori:` media through that service, and a second `http`
+# instance would not be the one the IM host waits on.
 - insert:
+    - id: im-telegram-store
+      name: '@deepseek-ai/dsh-im-telegram-store'
     - id: im-telegram
       name: 'dsh-im-telegram-userbot'
       disabled: true
-      config:
-        account: default
+      isolate:
+        http: im

@@ -1,14 +1,14 @@
 /**
  * The Telegram account on the DSH Plugins page.
  *
- * DSH's connector convention puts an account's state and its actions on the bundle page: a
- * status line, buttons that start Host operations, and the authorization page an operation is
- * waiting for. `ctx.connectorAccounts` is that registry and needs no browser code from us.
+ * DSH's connector convention puts an account's state and its actions on the bundle page: a status
+ * line and buttons that start Host operations. `ctx.connectorAccounts` is that registry and needs
+ * no browser code from us.
  *
- * The buttons are: `检查` (re-read the session), `登录新账号` (opens a loopback page that signs
- * a new account in), and one `切换到 <名字>` per account stored in the DSH credential store.
- * Switching writes `TG_ACTIVE_ACCOUNT`; the transport notices and reconnects, so the card is the
- * whole account UI.
+ * The buttons are `检查`, which authorizes the account's grant with a one-off client and reports who
+ * it is, and one `切换到 <id>` per other stored account. Switching records the id in
+ * `TG_ACTIVE_ACCOUNT`; the account a running profile speaks as changes on the next start, because
+ * the adapter holds the session it mounted with.
  *
  * @module dsh-im-telegram-userbot/account
  */
@@ -19,8 +19,9 @@ import { AccountCatalog, type CatalogAccount, type CatalogContext } from './acco
 import type { Config } from './config.ts'
 import { describeApiCredentials, type CredentialSource } from './credentials.ts'
 import { LoginService } from './login-service.ts'
-import { LoginServer } from './login-server.ts'
 import type { LeveledLogger } from './log.ts'
+import { probeAccount, type ProbeIdentity } from './probe.ts'
+import { normalizeUserId } from './selection.ts'
 
 // The Plugins page's account types live in the browser half of `@deepseek-ai/dsh-client-ui-connector-account`,
 // which this package cannot depend on. The declarations below mirror the ones this module hands to that
@@ -223,7 +224,7 @@ export interface ConnectorAccountsScope extends Context {
   }
 }
 
-/** The plugin context the card uses: service lookup, the credentials event, and the registry injection. */
+/** The plugin context the card uses: service lookup, the credential events, and the registry injection. */
 export interface AccountContext extends CatalogContext {
   /**
    * Run `callback` with a context that has the named services, once they are available.
@@ -238,34 +239,19 @@ export interface AccountContext extends CatalogContext {
 /** Validated row configuration, with the schema defaults applied. */
 export type AccountConfig = Schemastery.TypeT<typeof Config>
 
-/** The authorized Telegram account, as every transport reports it. */
-export interface AccountMe {
-  /** Numeric account id; absent while the platform reported none. */
-  readonly id?: number
-  /** The account's username, empty when it has none. */
-  readonly username: string
-  /** Display name, assembled from the first and last name. */
-  readonly name: string
-}
+/** The authorized Telegram account, as the card reports it. */
+export type AccountMe = ProbeIdentity
 
-/** What a transport reports about the current session. */
+/** What the card read about the account in effect. */
 export interface AccountSessionStatus {
   /** The authorized account, or null while the session is not authorized. */
   readonly me: AccountMe | null
-  /** Why there is no session; empty when the transport reports none. */
+  /** Why there is no session; empty when the connection succeeded. */
   readonly error: string
 }
 
-/** The transport members the card reads. */
-export interface AccountTransport {
-  /** Whether this transport signs a new account in from a loopback page it owns. */
-  readonly supportsNewAccountLogin?: boolean
-  /** @returns the current session status. */
-  status(): AccountSessionStatus | Promise<AccountSessionStatus>
-}
-
-/** The operation kinds the card starts: the fixed operations plus one switch per account. */
-export type AccountOperationKind = 'check' | 'login' | `switch:${string}`
+/** The operation kinds the card starts: a check plus one switch per other account. */
+export type AccountOperationKind = 'check' | `switch:${string}`
 
 /** The steps a card operation reports. */
 export type AccountOperationPhase = 'checking' | 'connecting'
@@ -278,18 +264,18 @@ export type AccountOperationResult = ConnectorOperationResult<AccountOperationKi
 
 /** Everything the card renders the account from. */
 export interface AccountState {
-  /** The authorized account, or null while no session is authorized. */
+  /** The account in effect, or null while nothing answered for it. */
   me: AccountMe | null
   /** The operation in progress. */
   operation: AccountOperation | null
   /** The most recent finished operation. */
   result: AccountOperationResult | null
-  /** Why the account is not connected; empty when nothing failed. */
+  /** Why the account is not usable; empty when nothing failed. */
   error: string
-  /** Every prepared account, with the one in effect marked. */
+  /** Every stored account, with the one in effect marked. */
   accounts: CatalogAccount[]
-  /** Whether a new account can be signed in; `reload()` publishes it. */
-  canSignInNewAccount?: boolean
+  /** The account the row pins itself, which no switch can replace. */
+  pinned?: string | null
   /** Whether the application credential pair is configured; `reload()` publishes it. */
   apiConfigured?: boolean
   /** Whether the page can rewrite the pair; `reload()` publishes it. */
@@ -303,18 +289,16 @@ export type AccountView = ConnectorAccountView<AccountState, AccountOperationKin
 
 /** The source this module registers: the page contract plus the catalog reads the registration needs. */
 export interface AccountSource extends ConnectorAccountSource<AccountView> {
-  /** @returns the state after re-reading the catalog and the session. */
+  /** @returns the state after re-reading the catalog and the account. */
   reload(): Promise<AccountState>
-  /** @returns every prepared account, with the one in effect marked. */
+  /** @returns every stored account, with the one in effect marked. */
   accounts(): CatalogAccount[]
-  /** @returns whether a new account can be signed in from the loopback page. */
-  canSignInNewAccount(): boolean
 }
 
 /** The credential state `describeApiCredentials` reports. */
 export type ApiCredentialState = Awaited<ReturnType<typeof describeApiCredentials>>
 
-/** The adapter `registerAccount` takes: its context, row configuration, logger, and transport. */
+/** The plugin members `registerAccount` takes. */
 export interface AccountHost {
   /** Plugin context, which provides the credential service and takes the registry injection. */
   readonly ctx: AccountContext
@@ -322,14 +306,8 @@ export interface AccountHost {
   readonly config: AccountConfig
   /** Logger with `info` / `warn`; the file logger by default. */
   readonly logger: LeveledLogger
-  /** The MTProto transport the card reads and switches accounts through. */
-  readonly transport: AccountTransport
-  /**
-   * Take over the identity the transport reported.
-   *
-   * @param patch - the account identity.
-   */
-  _adopt(patch: { me: AccountMe }): void
+  /** The QR attempt the settings page drives. */
+  readonly login: LoginService
 }
 
 /** Localized text: the page renders every shipped language. */
@@ -340,16 +318,16 @@ const COPY: ConnectorAccountCopy = {
   hint: text('使用真人账号（MTProto 用户会话）收发消息；账号存在 DSH 凭据里。', 'Signs in as a person through an MTProto user session; accounts live in the DSH credential store.'),
   activation: {
     title: text('连接 Telegram', 'Connect Telegram'),
-    body: text('登录一个 Telegram 账号，让这个 Harness 以它的身份收发消息。', 'Sign in a Telegram account so this harness reads and sends as that account.'),
-    connect: text('登录', 'Sign in'),
+    body: text('检查已登录的账号，确认这个 Harness 能以它的身份收发消息。', 'Check the signed-in account so this harness reads and sends as it.'),
+    connect: text('检查', 'Check'),
   },
 }
 
-/** Operation ids that are not one account switch. */
-const FIXED_KINDS = new Set(['check', 'login'])
-
 /** The operation kind for switching to one account. */
-const switchKind = (name: string): AccountOperationKind => `switch:${name}`
+const switchKind = (id: string): AccountOperationKind => `switch:${id}`
+
+/** How long a successful identity read is reused before the card reads it again. */
+const PROBE_TTL_MS = 10 * 60_000
 
 /**
  * The message a thrown value carries, for a log line or the card's failure text.
@@ -368,13 +346,13 @@ function messageOf(error: unknown): string {
 /**
  * Register the account while the registry is mounted.
  *
- * @param bot - the adapter; it supplies the transport and the account identity.
+ * @param bot - the plugin; it supplies the context, the row configuration and the QR attempt.
  */
 export function registerAccount(bot: AccountHost): void {
   const catalog = new AccountCatalog(bot.ctx, bot.config, bot.logger)
   let remount = () => {}
   const source = createSource(bot, catalog, () => remount())
-  // The registry is mounted by a UI bundle, which may activate after this adapter: wait for the
+  // The registry is mounted by a UI bundle, which may activate after this plugin: wait for the
   // service rather than reading it once from the store at construction time.
   bot.ctx.inject(['connectorAccounts'], injected => {
     // `connectorAccounts` is contributed by the UI bundle, which this package does not depend on.
@@ -383,10 +361,15 @@ export function registerAccount(bot: AccountHost): void {
     /** (Re)register with the operations the current catalog offers. */
     const mount = () => {
       dispose?.()
-      const operations: ConnectorAccountOperation<AccountOperationKind>[] = [{ kind: 'check', notice: text('状态已刷新', 'Status refreshed') }]
-      if (source.canSignInNewAccount()) operations.push({ kind: 'login', notice: text('新账号已登录', 'New account signed in') })
+      const operations: ConnectorAccountOperation<AccountOperationKind>[] = [
+        { kind: 'check', notice: text('状态已刷新', 'Status refreshed') },
+      ]
       for (const account of source.accounts()) {
-        if (!account.active) operations.push({ kind: switchKind(account.name), notice: text(`已切换到 ${account.name}`, `Switched to ${account.name}`) })
+        if (account.active) continue
+        operations.push({
+          kind: switchKind(account.id),
+          notice: text(`已记录账号 ${account.id}，重启 profile 后生效`, `Account ${account.id} recorded; restart the profile to use it`),
+        })
       }
       dispose = scope.connectorAccounts.register({
         key: 'telegram-userbot',
@@ -405,7 +388,7 @@ export function registerAccount(bot: AccountHost): void {
     scope.effect(() => {
       const stopWatching = catalog.watch(() => {
         void source.reload().then(mount).catch(error => {
-          bot.logger.warn(`[telegram] 账号列表刷新失败：${messageOf(error)}`)
+          bot.logger.warn(`[telegram] 账号目录刷新失败：${messageOf(error)}`)
         })
       })
       void source.reload().then(mount).catch(error => {
@@ -422,11 +405,11 @@ export function registerAccount(bot: AccountHost): void {
 }
 
 /**
- * One account source: reads the transport, switches accounts, and notifies the page on change.
+ * One account source: reads the catalog, probes the account, and notifies the page on change.
  *
- * @param bot - the adapter.
- * @param catalog - the prepared accounts.
- * @param onCatalogChange - called when the catalog gained an account.
+ * @param bot - the plugin.
+ * @param catalog - the stored accounts.
+ * @param onCatalogChange - called when the catalog changed and the operations must be remounted.
  * @returns a `ConnectorAccountSource` plus the catalog reads the registration needs.
  */
 function createSource(bot: AccountHost, catalog: AccountCatalog, onCatalogChange: () => void): AccountSource {
@@ -434,13 +417,14 @@ function createSource(bot: AccountHost, catalog: AccountCatalog, onCatalogChange
   let state: AccountState = { me: null, operation: null, result: null, error: '', accounts: [] }
   const listeners = new Set<() => void>()
   let sequence = 0
-  /** Started on the first `login` operation; it lives with the plugin, not the process. */
-  let loginServer: LoginServer | null = null
-  let loginService: LoginService | null = null
+  /** When the identity of the account in effect was last read. */
+  let probedAt = 0
 
   const publish = (next: Partial<AccountState>): void => {
+    const changedCatalog = next.accounts !== undefined && JSON.stringify(next.accounts) !== JSON.stringify(state.accounts)
     state = { ...state, ...next }
     for (const listener of listeners) listener()
+    if (changedCatalog) onCatalogChange()
   }
 
   const settle = (kind: AccountOperationKind, outcome: ConnectorOutcome, failure?: LocalizedText): void => {
@@ -455,29 +439,36 @@ function createSource(bot: AccountHost, catalog: AccountCatalog, onCatalogChange
     })
   }
 
-  /** Whether a new account can be signed in from the loopback page. */
-  const supportsNewAccountLogin = (): boolean => bot.transport.supportsNewAccountLogin === true
-
-  /** Read the transport's session status without touching the cart. */
-  const readStatus = async (): Promise<AccountSessionStatus> => {
-    const status = await bot.transport.status()
-    return { me: status.me ?? null, error: status.error ?? '' }
+  /**
+   * Read the identity of the account in effect.
+   *
+   * @param force - read it again even when the last read is still fresh.
+   * @returns the identity, or why the account could not be reached.
+   */
+  const readIdentity = async (force: boolean): Promise<AccountSessionStatus> => {
+    const account = await catalog.active()
+    if (account === null) return { me: null, error: '凭据里没有确定的 Telegram 账号' }
+    if (!force && state.me !== null && Date.now() - probedAt < PROBE_TTL_MS) return { me: state.me, error: '' }
+    try {
+      const me = await probeAccount(bot.ctx, bot.config, account, bot.logger)
+      probedAt = Date.now()
+      return { me, error: '' }
+    } catch (error) {
+      probedAt = Date.now()
+      return { me: null, error: messageOf(error) }
+    }
   }
 
-  /** Read the catalog and the session together. */
+  /** Read the catalog and the account together. */
   const reload = async (): Promise<AccountState> => {
-    const accounts = await catalog.list().catch(() => [])
-    let status: AccountSessionStatus = { me: null, error: '' }
-    try {
-      status = await readStatus()
-    } catch (error) {
-      status = { me: null, error: messageOf(error) }
-    }
-    const credentials = await describeApiCredentials(bot.ctx, bot.config).catch((): ApiCredentialState => ({ configured: false, source: 'none', writable: false }))
+    const accounts = await catalog.list().catch(() => [] as CatalogAccount[])
+    const status = await readIdentity(false).catch((error): AccountSessionStatus => ({ me: null, error: messageOf(error) }))
+    const credentials = await describeApiCredentials(bot.ctx, bot.config).catch(
+      (): ApiCredentialState => ({ configured: false, source: 'none', writable: false }),
+    )
     publish({
       accounts,
-      // Present() decides the `登录新账号` button from the view, so the flag travels with it.
-      canSignInNewAccount: supportsNewAccountLogin(),
+      pinned: normalizeUserId(bot.config.account),
       me: status.me,
       error: status.error,
       // The card offers the credential page only while the pair is missing or replaceable.
@@ -485,7 +476,6 @@ function createSource(bot: AccountHost, catalog: AccountCatalog, onCatalogChange
       apiWritable: credentials.writable,
       apiSource: credentials.source,
     })
-    if (status.me !== null) bot._adopt({ me: status.me })
     return state
   }
 
@@ -495,60 +485,31 @@ function createSource(bot: AccountHost, catalog: AccountCatalog, onCatalogChange
     })
   }
 
-  /** Switch to one prepared account and wait for the transport to reconnect with it. */
-  const switchTo = async (name: string, id: string): Promise<void> => {
-    publish({ operation: { id, kind: switchKind(name), phase: 'connecting', cancellable: false }, error: '' })
+  /** Read the account again and report what answered. */
+  const check = async (id: string): Promise<void> => {
+    publish({ operation: { id, kind: 'check', phase: 'checking', cancellable: false }, error: '' })
     try {
-      await catalog.switchTo(name)
+      const status = await readIdentity(true)
+      const accounts = await catalog.list().catch(() => state.accounts)
+      publish({ accounts, me: status.me, error: status.error })
+      settle('check', status.me === null ? 'failed' : 'succeeded',
+        status.me === null ? text(status.error || '未连接', status.error || 'Not connected') : undefined)
     } catch (error) {
-      publish({ error: messageOf(error) })
-      settle(switchKind(name), 'failed', text(messageOf(error), messageOf(error)))
-      return
+      settle('check', 'failed', text(messageOf(error), messageOf(error)))
     }
-    // The transport reconnects when the active account changes; the card follows the identity it reports.
-    for (let attempt = 0; attempt < 30; attempt++) {
-      await new Promise(resolve => setTimeout(resolve, 500))
-      const next = await reload().catch(() => null)
-      if (next?.me !== null && next?.me !== undefined) break
-    }
-    settle(switchKind(name), 'succeeded')
   }
 
-  /** Sign a *new* account in through the loopback page, then add it to the catalog. */
-  const signInNewAccount = async (id: string): Promise<void> => {
-    loginService ??= new LoginService(bot.config, bot.logger, bot.ctx)
-    loginServer ??= new LoginServer(loginService, bot.logger)
-    const url = await loginServer.start()
-    publish({ operation: { id, kind: 'login', phase: 'connecting', cancellable: true, authorizationUrl: url ?? undefined }, error: '' })
-    // The page opens on a QR code, so signing in needs no typing unless the account uses 2FA.
-    void loginService.startQr().catch(error => {
+  /** Record one account as the chosen one. */
+  const switchTo = async (account: string, id: string): Promise<void> => {
+    publish({ operation: { id, kind: switchKind(account), phase: 'connecting', cancellable: false }, error: '' })
+    try {
+      await catalog.switchTo(account)
+      const accounts = await catalog.list().catch(() => state.accounts)
+      publish({ accounts })
+      settle(switchKind(account), 'succeeded')
+    } catch (error) {
       publish({ error: messageOf(error) })
-    })
-    for (;;) {
-      await new Promise(resolve => setTimeout(resolve, 1500))
-      if (state.operation?.id !== id) return
-      const answer = loginService.status()
-      if (answer.state === 'authorized') {
-        await loginServer.stop()
-        // The new session is a catalog entry now: the card gains its switch button.
-        await reload().catch(() => null)
-        onCatalogChange()
-        publish({ error: '' })
-        settle('login', 'succeeded')
-        return
-      }
-      if (answer.state === 'failed') {
-        // Keep the page reachable for a minute: closing it at once turns the browser's next
-        // poll into a bare "Failed to fetch" instead of the actual reason.
-        publish({ error: answer.error })
-        settle('login', 'failed', text(answer.error || '登录失败', answer.error || 'Login failed'))
-        const doomed = loginServer
-        setTimeout(() => {
-          if (loginServer === doomed && state.operation === null) void loginServer.stop()
-        }, 60_000)
-        return
-      }
-      if (answer.error) publish({ error: answer.error })
+      settle(switchKind(account), 'failed', text(messageOf(error), messageOf(error)))
     }
   }
 
@@ -565,44 +526,22 @@ function createSource(bot: AccountHost, catalog: AccountCatalog, onCatalogChange
     refresh,
     reload,
     accounts: () => state.accounts,
-    canSignInNewAccount: supportsNewAccountLogin,
     start: kind => {
       if (state.operation !== null) throw new Error('telegram: another account operation is running')
-      if (!FIXED_KINDS.has(kind) && !kind.startsWith('switch:')) {
-        throw new Error(`telegram: unknown page operation ${kind}`)
-      }
       const id = `telegram-${++sequence}`
       if (kind === 'check') {
-        publish({ operation: { id, kind, phase: 'checking', cancellable: false } })
-        void (async () => {
-          try {
-            const next = await reload()
-            settle('check', next.me === null ? 'failed' : 'succeeded',
-              next.me === null ? text(next.error || '未连接', next.error || 'Not connected') : undefined)
-          } catch (error) {
-            settle('check', 'failed', text(messageOf(error), messageOf(error)))
-          }
-        })()
+        void check(id)
         return id
       }
       if (kind.startsWith('switch:')) {
         void switchTo(kind.slice('switch:'.length), id)
         return id
       }
-      if (kind === 'login') {
-        void signInNewAccount(id).catch(error => {
-          publish({ error: messageOf(error) })
-          settle('login', 'failed', text(messageOf(error), messageOf(error)))
-        })
-        return id
-      }
       throw new Error(`telegram: unknown page operation ${kind}`)
     },
-    cancel: async id => {
-      if (state.operation?.id !== id) return
-      await loginService?.reset().catch(() => {})
-      await loginServer?.stop().catch(() => {})
-      settle('login', 'cancelled')
+    cancel: async () => {
+      // Nothing the card starts is cancellable: a check and a switch settle on their own, and the
+      // page only draws a cancel button for an operation that declares itself cancellable.
     },
   }
 }
@@ -621,24 +560,17 @@ export function present(view: AccountView): ConnectorAccountDisplay {
   const others = (account.accounts ?? []).filter(candidate => !candidate.active)
   const apiConfigured = account.apiConfigured !== false
   const buttons: ConnectorAccountButton[] = []
+  const pinned = account.pinned ?? null
   if (busy) {
-    if (operation.authorizationUrl !== undefined) {
-      buttons.push({ label: text('打开登录新账号页', 'Open new-account page'), command: { kind: 'open' }, variant: 'primary' })
-    }
     if (operation.cancellable) buttons.push({ label: text('取消', 'Cancel'), command: { kind: 'cancel' } })
   } else {
-    if (account.canSignInNewAccount) {
+    // A row that pins an account runs it whatever `TG_ACTIVE_ACCOUNT` says, so a switch is not
+    // offered at all instead of failing after the click.
+    for (const candidate of pinned === null ? others : []) {
       buttons.push({
-        label: text('登录新账号', 'Sign in another account'),
-        command: { kind: 'start', operation: 'login' },
-        variant: others.length === 0 && !connected ? 'primary' : undefined,
-      })
-    }
-    for (const candidate of others) {
-      buttons.push({
-        label: text(`切换到 ${candidate.name}`, `Switch to ${candidate.name}`),
-        command: { kind: 'start', operation: switchKind(candidate.name) },
-        ...(connected || account.canSignInNewAccount ? {} : { variant: 'primary' }),
+        label: text(`切换到 ${candidate.id}`, `Switch to ${candidate.id}`),
+        command: { kind: 'start', operation: switchKind(candidate.id) },
+        ...(connected ? {} : { variant: 'primary' }),
       })
     }
     buttons.push({ label: text('检查', 'Check'), command: { kind: 'start', operation: 'check' } })
@@ -646,24 +578,25 @@ export function present(view: AccountView): ConnectorAccountDisplay {
   const phase = busy
     ? (operation.kind === 'check' ? 'checking' : 'connecting')
     : connected ? 'connected' : 'disconnected'
-  const who = connected ? (me.name || me.username || me.id) : null
+  const who = connected ? (me.name || me.username || String(me.id)) : null
   const status = busy
     ? (operation.kind.startsWith('switch:')
-      ? text(`正在切换到 ${operation.kind.slice('switch:'.length)}`, `Switching to ${operation.kind.slice('switch:'.length)}`)
-      : operation.kind === 'login'
-        ? text('等待在浏览器里登录新账号', 'Waiting for the new account in the browser')
-        : text('检查中', 'Checking'))
+      ? text(`正在记录账号 ${operation.kind.slice('switch:'.length)}`, `Recording account ${operation.kind.slice('switch:'.length)}`)
+      : text('检查中', 'Checking'))
     : connected ? text(`已连接 ${who}`, `Connected as ${who}`) : text('未登录', 'Not signed in')
   const notes: ConnectorAccountNote[] = []
-  if (connected && me.username) notes.push({ text: text(`@${me.username}`, `@${me.username}`) })
+  if (connected && me.username !== '') notes.push({ text: text(`@${me.username}`, `@${me.username}`) })
   if (!apiConfigured) {
     notes.push({ text: text('API 凭据未配置：在本插件页的行上点「配置」填入 api_id / api_hash', 'API credentials missing: open Configure on this bundle\'s row and enter api_id / api_hash') })
   }
+  if (pinned !== null) {
+    notes.push({ text: text(`本行固定使用账号 ${pinned}`, `This row is pinned to account ${pinned}`) })
+  }
   const active = (account.accounts ?? []).find(candidate => candidate.active)
   if (active !== undefined) {
-    notes.push({ text: text(`当前账号：${active.name}`, `Account: ${active.name}`) })
+    notes.push({ text: text(`当前账号：${active.id}`, `Account: ${active.id}`) })
   } else if ((account.accounts ?? []).length === 0) {
-    notes.push({ text: text('DSH 凭据里还没有账号：点「登录新账号」扫码登录，会话会存进凭据存储', 'No account in the DSH credential store yet: use Sign in another account') })
+    notes.push({ text: text('DSH 凭据里还没有账号：在本 bundle 页的 `im-telegram` 行点「配置」扫码登录', 'No account in the DSH credential store yet: open Configure on this bundle\'s im-telegram row and scan the code') })
   }
   const failure = account.error !== '' ? { text: text(account.error, account.error) } : undefined
   return {

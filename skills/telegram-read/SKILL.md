@@ -27,11 +27,10 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
   的 `refs:` 下，由插件页的 Telegram 卡片写入。`node $tg` 不在 harness 里跑，读的顺序是
   环境变量 `DSH_TG_API_ID` / `DSH_TG_API_HASH` → 凭据存储里的同一对 ref；行配置里的
   `apiId` / `apiHash` 只对插件生效。
-- 账号会话也只在同一处：`TG_SESSIONS` 存 `{ "<账号标签>": "<StringSession>" }`，`TG_ACTIVE_ACCOUNT`
-  记当前账号标签。运行时没有文件回退：`state/session.txt`、`state/accounts/*.txt` 只在插件启动时
-  被导入一次。切换账号是改 `TG_ACTIVE_ACCOUNT`（插件页卡片上的按钮），不是换文件。这些都配好了，
-  不要索取、不要输出，也不要写进任何文件或消息。
-- 写盘位置不再是插件包目录：台账、媒体、风格档案都落在 `$DSH_HOME\telegram-userbot\`
+- 账号授权也只在同一处：每条 `im-telegram-store/user-<id>` 凭据记录存该账号的 grant，`TG_ACTIVE_ACCOUNT`
+  记当前账号的数字 user id。运行时没有文件回退。切换账号是改 `TG_ACTIVE_ACCOUNT`（插件页卡片上的按钮），
+  不是换文件，且重启 profile 后生效。这些都配好了，不要索取、不要输出，也不要写进任何文件或消息。
+- 台账、媒体、风格档案都落在 `$DSH_HOME\telegram-userbot\`
   （`DSH_HOME` 默认 `%USERPROFILE%\.dsh`，可用环境变量 `DSH_TG_STATE_DIR` 覆盖），分别是
   `agent-replies.json`、`media\`、`style\`。`--out` 按**当前工作目录**解析，给绝对路径最稳。
 - 每次调用都要新开一次 MTProto 连接，约 2–3 秒。**一次调用读够**，不要用小 `--limit` 反复试探。
