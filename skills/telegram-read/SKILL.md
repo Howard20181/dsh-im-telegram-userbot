@@ -61,8 +61,8 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 | `send-gif --chat <id> [--index N] [--send]` | 直接发动图 |
 | `forward --chat <目标> --from <来源> --id ID [--send]` | 转发已有消息 |
 | `rights --chat <id> [--json]` | 本账号在这个群的权限位与角色 |
-| `ban --chat <id> --user <id\|@user> [--mode mute\|kick\|release] [--until 秒] [--send]` | 禁言 / 踢出 / 解除 |
-| `unban --chat <id> --user <id\|@user> [--send]` | 解除禁言 / 取消踢出（等价于 `ban --mode release`） |
+| `ban --chat <id> --user <id\|@user> [--mode mute\|kick\|release] [--until 秒] [--purge] [--report] [--send]` | 禁言 / 封禁 / 解除；`--purge` 一并删掉其在群内全部历史消息，`--report` 一并举报给 Telegram |
+| `unban --chat <id> --user <id\|@user> [--send]` | 解除禁言 / 解除封禁（等价于 `ban --mode release`） |
 | `pin --chat <id> --id ID [--unpin] [--silent] [--send]` | 置顶 / 取消置顶 |
 | `mark-read --chat <id> --id ID [--send]` | 把已读位置推进到指定那条消息；更新的消息仍是未读。**ID 必填，没有「整群标已读」的形式** |
 | `reactors --chat <id> [--limit N] [--json]` | 谁在给消息点表情，附带中位响应延迟；`⚠ 疑似自动点赞` 是判定结果 |
@@ -117,7 +117,7 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
      "requested": 120,
      "reachedStart": false,
      "chunkSize": 60,
-     "order": "parts run oldest to newest; every part is chronological",
+     "order": "parts run newest to oldest; every part is chronological",
      "parts": [
        { "file": "part-001.md", "from": 4855, "to": 4914, "count": 60,
          "fromTime": "2026-11-30 12:00", "toTime": "2026-11-30 18:20" }
@@ -127,12 +127,13 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 
    - `read`：实际写进分片的条数；`requested`：调用方要的条数（`--limit` 或 `--unread` 推出的目标）；
    - `reachedStart`：**是否已经读到该会话最早一条**，`false` 表示更早的历史还在（旧的 `hasMore` 已删除）；
-   - `parts`：每个分片的文件名、首尾消息 id 与时间、条数；`order` 说明分片整体从旧到新。
+   - `parts`：每个分片的文件名、首尾消息 id 与时间、条数；`order` 说明**分片整体从新到旧**（Telegram 只能从新往旧翻），每个分片内部按时间正序。要按时间正序通读就把 parts 反过来遍历。
 
    `read` 的非分片模式（不带 `--chunk`）输出的 JSON 里仍有 `hasMore`，含义是「服务端还有更早的历史」。
    每行格式是 `时间 #消息id 发送者: 正文 [标记]`，**id 就在行里**，子智能体拼
    `https://t.me/c/<内部频道id>/<消息id>` 即可给出链接，不用另开连接回查；
-   分片整体从旧到新，每个分片内部按时间正序；
+   `index.json` 在分片写完后落下；读取中途崩溃时也会写一份，描述已经落盘的部分。
+   分片整体从新到旧，每个分片内部按时间正序；一次请求就是一页，所以分片边界不会出现时间上割裂的消息；
 3. 每个 part 约 1200 条、80KB，正好适合一个子智能体读；
 4. 派 `subagent`，每人认领 2–3 个连续 part（保持话题连贯），要求输出「话题 / 结论 / 待办 /
    关键消息链接」，**只读文件、不连 Telegram**；
@@ -337,7 +338,9 @@ node $tg rights --chat -100…
 | 操作 | 需要的权限位 | 命令 |
 |---|---|---|
 | 删别人的消息 | `deleteMessages` | `delete --id N --send` |
-| 禁言 / 踢人 / 解除 | `banUsers`（创建者天然有） | `ban --user … --mode mute\|kick\|release` |
+| 禁言 / 封禁 / 解除 | `banUsers`（创建者天然有） | `ban --user … --mode mute\|kick\|release` |
+| 封禁并清空其历史消息 | `banUsers` + `deleteMessages` | `ban --user … --mode kick --purge` |
+| 举报账号给 Telegram | 无需管理员权限 | `ban --user … --report` |
 | 置顶 | `pinMessages` | `pin --id N` |
 | 改群名、简介、头像 | `changeInfo` | 本工具未提供 |
 | 加人、生成邀请链接 | `inviteUsers` | 本工具未提供 |
@@ -347,7 +350,13 @@ node $tg rights --chat -100…
 
 ### 群管的使用边界
 
-- **禁言、踢人、改群设置一律先问用户**，即使权限齐全。这类操作不可逆、影响他人，且很容易搞错对象。
+- **`--mode kick` 就是永久封禁**，不是「踢出去还能再进」：底层是 `channels.editBanned` 且
+  `viewMessages: true`、`untilDate: 0`，账号进封禁列表、看不到群，只能由管理员手动解封。
+  `mute` 才是只禁言、留在群里；`release` 解除。
+- **`--purge`** 走 `channels.deleteParticipantHistory`，一次删光该账号在本群的全部历史消息
+  （不只是最近几条）；**`--report`** 走 `account.reportPeer`，以 spam 理由把账号举报给 Telegram。
+  两者都只在 `--send` 时真的执行，干跑会写明要做什么。
+- **禁言、封禁、改群设置一律先问用户**，即使权限齐全。这类操作不可逆、影响他人，且很容易搞错对象。
 - 删消息可以更宽：用户明确授权「清理违规内容」时，可以直接删并汇报删了哪些。
 - 动手前把对象核对清楚：`--user` 是数字 id 或 `@username`，只在该群成员里查找；
   不确定是谁就用 `admins` / `read` 先确认。

@@ -1015,6 +1015,32 @@ export class TelegramReader {
   }
 
   /**
+   * Delete every message one member ever sent in a chat.
+   *
+   * @param body - `{chatId, userId}`.
+   * @returns the member whose history was deleted.
+   */
+  async purge(body: { chatId: number | string, userId: number | string }): Promise<{ userId: number | string }> {
+    await this.client.deleteUserHistory({
+      chatId: body.chatId,
+      participantId: await this.#memberInput(body.chatId, body.userId),
+    })
+    return { userId: body.userId }
+  }
+
+  /**
+   * Report one account to the platform for spam.
+   *
+   * @param body - `{chatId, userId}`; the chat scopes the lookup, the report itself is about the account.
+   * @returns the reported member.
+   */
+  async report(body: { chatId: number | string, userId: number | string }): Promise<{ userId: number | string }> {
+    const peer = await this.#memberInput(body.chatId, body.userId)
+    await this.client.call({ _: 'account.reportPeer', peer, reason: { _: 'inputReportReasonSpam' }, message: '' })
+    return { userId: body.userId }
+  }
+
+  /**
    * Resolve a member to something `restrictChatMember` accepts.
    *
    * A bare user id needs the account's `accessHash`, which only the chat's own member list
