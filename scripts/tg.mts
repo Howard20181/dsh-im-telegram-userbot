@@ -7,7 +7,7 @@
  *
  * Usage:
  *   node scripts/tg.mjs chats [--unread] [--limit N] [--json]
- *   node scripts/tg.mjs read --chat <id|@username> [--limit N] [--unread] [--before ID] [--after ID] [--json]
+ *   node scripts/tg.mjs read --chat <id|@username> [--limit N] [--unread] [--chunk N --out DIR] [--before ID] [--after ID] [--json]
  *   node scripts/tg.mjs message --chat <id|@username> --id ID [--json]
  *   node scripts/tg.mjs admins --chat <id|@username> [--json]
  *   node scripts/tg.mjs mentions --chat <id|@username> [--limit N] [--json]
@@ -25,7 +25,7 @@
  *   node scripts/tg.mjs sticker-file --set <shortName> [--index N] [--out PATH]
  *   node scripts/tg.mjs gif-file [--index N] [--out PATH]
  *   node scripts/tg.mjs rights --chat <id|@username> [--json]
- *   node scripts/tg.mjs ban --chat <id|@username> --user <id|@username> [--mode mute|kick] [--until ISO] [--send]
+ *   node scripts/tg.mjs ban --chat <id|@username> --user <id|@username> [--mode mute|kick] [--until 秒] [--purge] [--report] [--send]
  *   node scripts/tg.mjs unban --chat <id|@username> --user <id|@username> [--send]
    *   node scripts/tg.mjs pin --chat <id|@username> --id ID [--unpin] [--silent] [--send]
    *   node scripts/tg.mjs mark-read --chat <id|@username> --id ID [--send]
@@ -456,6 +456,38 @@ function fail(message): never {
   process.exit(1)
 }
 
+/** Resolve `--user` into the id or `@username` the reader takes. */
+function userFlagOf(value) {
+  if (value === undefined || value === true) fail('需要 --user <用户 id 或 @username>')
+  const text = String(value).trim()
+  if (text === '') fail('需要 --user <用户 id 或 @username>')
+  if (/^-?\d+$/.test(text)) return text
+  return text.startsWith('@') ? text : `@${text}`
+}
+
+/**
+ * Run one platform request, waiting out the flood control the platform reports.
+ *
+ * A long read crosses the rate limit by design, and the platform answers with the exact number of
+ * seconds to wait: waiting is the correction, not a failure the caller should see.
+ *
+ * @param operation - the request to run.
+ * @param attempts - how many times a flood wait may be absorbed.
+ * @returns whatever the request returns.
+ */
+async function guarded<T>(operation: () => Promise<T>, attempts = 6): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await operation()
+    } catch (error) {
+      if (error?.code !== 420 || attempt >= attempts) throw error
+      const seconds = Number(error.seconds) + 1
+      process.stderr.write(`[flood] 平台限流，等待 ${seconds} 秒后重试（第 ${attempt} 次）\n`)
+      await new Promise(resolve => setTimeout(resolve, seconds * 1000))
+    }
+  }
+}
+
 /** Resolve `--chat` into the peer the reader takes. */
 function chatIdOf(value) {
   if (value === undefined || value === true) fail('需要 --chat <id|@username>')
@@ -522,7 +554,7 @@ try {
     let read = 0
     const flush = async () => {
       if (buffer.length === 0) return
-      // Pages arrive newest-first, so a batch is only chronological after sorting by id.
+      // One page is chronological, and sorting keeps that true whatever order the reader hands it.
       buffer.sort((left, right) => left.id - right.id)
       const name = `part-${String(parts.length + 1).padStart(3, '0')}.md`
       const header = `# 第 ${parts.length + 1} 段 (#${buffer[0].id} .. #${buffer.at(-1).id})\n\n`
@@ -541,40 +573,48 @@ try {
     // `total` is what was asked for; `reachedStart` is the only thing that says whether older
     // messages exist beyond this window, which `read >= total` never could.
     let reachedStart = false
-    while (read < total) {
-      const want = Math.min(2000, total - read)
-      const page = await reader.messages({
-        chatId,
-        limit: want,
-        fromSelf,
-        ...(cursor === undefined ? {} : { beforeId: cursor }),
-      })
-      if (page.messages.length === 0) {
-        reachedStart = true
-        break
-      }
-      if (page.messages.length < want) reachedStart = true
-      if (page.messages[0].chat?.title) title = page.messages[0].chat.title
-      for (const message of page.messages) {
-        buffer.push(message)
-        read += 1
-        if (buffer.length >= chunkSize) await flush()
-      }
-      cursor = page.messages[0].id
-      process.stderr.write(`[read] ${read}/${total} parts=${parts.length}\n`)
+    // Pages go backwards in time while one page is chronological, so a part is one page: splitting
+    // a page across two files would put far-apart messages in the same chunk.
+    const writeIndex = async () => {
+      await writeFile(join(dir, 'index.json'), `${JSON.stringify({
+        chat: { id: chatId, title },
+        read,
+        requested: total,
+        reachedStart,
+        chunkSize,
+        order: 'parts run newest to oldest; every part is chronological',
+        parts,
+      }, null, 2)}\n`, 'utf8')
     }
-    await flush()
-    await writeFile(join(dir, 'index.json'), `${JSON.stringify({
-      chat: { id: chatId, title },
-      read,
-      requested: total,
-      reachedStart,
-      chunkSize,
-      order: 'parts run oldest to newest; every part is chronological',
-      parts,
-    }, null, 2)}\n`, 'utf8')
+    try {
+      while (read < total) {
+        const want = Math.min(chunkSize, total - read)
+        const page = await guarded(() => reader.messages({
+          chatId,
+          limit: want,
+          fromSelf,
+          ...(cursor === undefined ? {} : { beforeId: cursor }),
+        }))
+        if (page.messages.length === 0) {
+          reachedStart = true
+          break
+        }
+        if (page.messages.length < want) reachedStart = true
+        if (page.messages[0].chat?.title) title = page.messages[0].chat.title
+        buffer = [...page.messages]
+        read += page.messages.length
+        cursor = Math.min(...page.messages.map(message => message.id))
+        await flush()
+        process.stderr.write(`[read] ${read}/${total} parts=${parts.length}\n`)
+      }
+    } finally {
+      // A run that dies mid-window still leaves every part it wrote and an index that describes them.
+      await flush()
+      await writeIndex()
+    }
+    const times = parts.flatMap(part => [part.fromTime, part.toTime]).sort()
     console.log(`${dir} total=${read} parts=${parts.length}`)
-    console.log(`最早 ${parts[0]?.fromTime ?? '-'} 最新 ${parts.at(-1)?.toTime ?? '-'}`)
+    console.log(`最早 ${times[0] ?? '-'} 最新 ${times.at(-1) ?? '-'}`)
   } else if (command === 'read') {
     const chatId = chatIdOf(chatArg)
     const limitFlag = flag('limit', undefined)
@@ -588,13 +628,13 @@ try {
     }
     const before = flag('before', undefined)
     const after = flag('after', undefined)
-    const page = await reader.messages({
+    const page = await guarded(() => reader.messages({
       chatId,
       limit: count,
       fromSelf: flag('from-me', false) === true,
       ...(before === undefined || before === true ? {} : { beforeId: Number(before) }),
       ...(after === undefined || after === true ? {} : { afterId: Number(after) }),
-    })
+    }))
     const quotes = new Map()
     for (const message of page.messages) quotes.set(message.id, message.text)
     const missing = page.messages
@@ -716,7 +756,7 @@ try {
     }
   } else if (command === 'stats') {
     const chatId = chatIdOf(chatArg)
-    const page = await reader.messages({ chatId, limit })
+    const page = await guarded(() => reader.messages({ chatId, limit }))
     const messages = page.messages
     const bySender = new Map()
     const byDay = new Map()
@@ -939,14 +979,18 @@ try {
     }
   } else if (command === 'ban' || command === 'unban') {
     const chatId = chatIdOf(chatArg)
-    const userFlag = flag('user', undefined)
-    if (userFlag === undefined || userFlag === true) fail('需要 --user <用户 id 或 @username>')
+    const userFlag = userFlagOf(flag('user', undefined))
     const mode = command === 'unban' ? 'release' : String(flag('mode', 'mute'))
     if (!isRestrictMode(mode)) fail('--mode 只能是 mute、kick 或 release')
+    // The two options of the app's "ban" dialog that the platform applies separately: delete every
+    // message the account sent here, and report the account to Telegram.
+    const purge = flag('purge', false) === true
+    const report = flag('report', false) === true
     const until = flag('until', undefined)
     const untilSeconds = until === undefined || until === true ? 0 : Number(until)
     if (flag('send', false) !== true) {
-      console.log(`[dry-run] 将对 ${userFlag} 在 ${chatId} 执行 ${mode}${untilSeconds > 0 ? `，${untilSeconds} 秒后自动解除` : '，永久'}`)
+      const extras = [purge ? '删除其全部历史消息' : '', report ? '举报给 Telegram' : ''].filter(Boolean)
+      console.log(`[dry-run] 将对 ${userFlag} 在 ${chatId} 执行 ${mode}${untilSeconds > 0 ? `，${untilSeconds} 秒后自动解除` : '，永久'}${extras.length === 0 ? '' : `；并${extras.join('、')}`}`)
       console.log('加 --send 才真正执行')
     } else {
       await reader.restrict({
@@ -956,6 +1000,14 @@ try {
         ...(untilSeconds > 0 ? { until: untilSeconds } : {}),
       })
       console.log(`已执行 ${mode}：${userFlag}`)
+      if (purge) {
+        await reader.purge({ chatId, userId: String(userFlag) })
+        console.log(`已删除其在本群的全部历史消息：${userFlag}`)
+      }
+      if (report) {
+        await reader.report({ chatId, userId: String(userFlag) })
+        console.log(`已举报给 Telegram：${userFlag}`)
+      }
     }
   } else if (command === 'pin') {
     const chatId = chatIdOf(chatArg)
@@ -1125,6 +1177,10 @@ try {
   } else {
       fail(`用法：${COMMANDS.join(' | ')}（参数见文件头）`)
   }
+} catch (error) {
+  // The platform's own message names what went wrong; a stack trace only buries that line.
+  process.exitCode = 1
+  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
 } finally {
   await reader.stop()
 }
