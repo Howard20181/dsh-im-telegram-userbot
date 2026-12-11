@@ -16,6 +16,23 @@ Telegram ──MTProto──▶ @deepseek-ai/cordis-plugin-im-adapter-telegram �
   **准入规则**（宿主不认账号，见「准入」一节）。
 - 适配器作为本行的**子插件**挂载（`ctx.plugin`），所以运维仍然只配置 `im-telegram` 这一行。
 
+## 定位：官方基础包的增强模块
+
+本包**不实现**任何官方包已经承担的能力，只补齐官方决定不了的那一段（账号选择、grant↔会话串、
+扫码、账号卡片、准入规则）。
+
+因此以下内容留给官方，本包不做、也不打算做：
+
+- **协议、流式、媒体、Satori 适配**：`@deepseek-ai/cordis-plugin-im-adapter-telegram`。
+- **`telegram` 平台的机器人（BotFather token）注册**：属于 `@deepseek-ai/dsh-im-connector` 的
+  `registerPlatform` 面，官方 `im-connector-lark` / `im-connector-qq` 已有先例，等官方补齐
+  Telegram 即可。本包只做**用户账号**（`telegram:user:<id>`），不注册平台、不建机器人、不碰
+  bots 表。
+- **准入、存储、dispatcher、会话命令**：`@deepseek-ai/dsh-im` 与 `dsh-im-session-commands`。
+
+判断标准：如果一件事在官方包里有对应实现或明确要做的方向，本包就不复制一份；官方升级时本包
+只需跟着改依赖范围，不需要跟着改功能。
+
 ## 为什么不是 Bot API
 
 | 能力 | Bot API | 本适配器（MTProto 用户会话） |
