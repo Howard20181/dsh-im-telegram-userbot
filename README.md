@@ -389,3 +389,20 @@ node scripts\smoke-adapter.mjs --keep         # 真机冒烟（保留发出的�
 
 发布前仍用打包路径验证：`npm pack` 后按 `.tgz` 装一遍，确认发布包的 `files` 集合完整。
 
+**目录安装不会装本包的依赖。** 这是 `link:` 的语义，pnpm 只建链接。本包的 bundle patch 会插入
+`im-telegram-store` 这一行（官方适配器 `inject` 的 `telegram-store` 服务由它提供，缺了适配器会一直
+等），而该行的模块名要在 **profile** 里解析，所以 profile 里必须另有这个包及其 peer：
+
+```powershell
+pnpm add '@deepseek-ai/dsh-im-telegram-store@0.3.0-alpha.1' `
+         '@deepseek-ai/dsh-credentials@0.3.0-alpha.1' `
+         '@deepseek-ai/dsh-storage-domain@0.3.0-alpha.1' `
+         '@deepseek-ai/dsh-storage@0.3.0-alpha.1'
+```
+
+版本必须与运行时 DSH 同代（`~/.dsh/profiles/<name>` 对应的 DSH 版本）。DSH 在启动时按 peer 做
+兼容性检查，不匹配的行会被直接置为 `disabled`（`packages/boot/app-boot/src/compatibility-preflight.ts`
+的 `deny()`），而且这个判定在启动时完成、HMR 不会解除，只能重启 profile。装错代的典型症状：
+插件页里这一行显示禁用且「启用」无效，本包日志仍打印「已挂载官方适配器」，但适配器其实停在等
+`telegram-store` 的状态，收不到任何消息。
+
