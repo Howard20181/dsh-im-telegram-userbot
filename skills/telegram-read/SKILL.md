@@ -46,6 +46,7 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 | `read --chat <id\|@username> [--limit N] [--unread] [--from-me] [--chunk N --out DIR [--media]] [--before ID] [--after ID] [--json]` | 读消息，按时间正序，带发送者归因；`--chunk` 落盘分片，`--media` 把图按原顺序嵌进分片 |
 | `stats --chat <id> [--limit N] [--json]` | 只看结构：条数、时间跨度、活跃发言人、每日量、媒体构成 |
 | `mentions --chat <id> [--limit N] [--json]` | 未读里 @ 自己的消息 |
+| `search --chat <id> [--query "<关键词>"] [--user <id\|@user>] [--limit N] [--before ID] [--json]` | 走 Telegram 自己的搜索索引：按关键词或按发送者翻历史，不必逐页读；`--user` 与 `--query` 可同时用 |
 | `message --chat <id> --id ID [--json]` | 单条消息 |
 | `admins --chat <id> [--json]` | 管理员列表与各自头衔 |
 | `media --chat <id> (--id ID \| --ids ID,ID) [--out PATH] [--json]` | 把该条（或若干条）消息的媒体存到本地 |
@@ -83,6 +84,9 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 4. **分主题归纳**：按话题归并，标出结论、待办、争论点；不要逐条复述。
 5. **指路**：每条要点附该消息的 `t.me` 链接，用户点开就跳到原文。
 6. **补上下文**：要点里出现 `{reply-to:#N}` 但摘要不足时，用 `message --chat … --id N` 取原文。
+7. **查某个人说过什么**：`search --chat … --user <id|@user> [--query 关键词] [--limit N]`。它走
+   Telegram 的搜索索引，能直接翻到几个月前的历史；`read` 只能一页页往前读，跨几个月要读十几万条。
+   翻下一页时把本页最小的 id 传给 `--before`。
 
 ### 图片必须随文读，不能批量读
 

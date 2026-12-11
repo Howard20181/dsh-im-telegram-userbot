@@ -603,6 +603,48 @@ export class TelegramReader {
   }
 
   /**
+   * One page of a chat's search index: text the platform indexed, optionally from one sender.
+   *
+   * A search answers newest first and pages by the id of its last row, so a caller walks a
+   * sender's history without reading the whole chat.
+   *
+   * @param query - `{chatId, text?, fromUser?, beforeId?, limit?}`.
+   * @returns the matching messages, newest first, and whether the platform has more.
+   */
+  async search(query: {
+    chatId: number | string
+    text?: string
+    fromUser?: string
+    beforeId?: number
+    limit?: number
+  }): Promise<{ messages: DescribedMessage[], hasMore: boolean }> {
+    const total = Math.min(query.limit ?? 50, MAX_HISTORY)
+    const collected: Message[] = []
+    let offset = query.beforeId ?? 0
+    while (collected.length < total) {
+      const limit = Math.min(PAGE_LIMIT, total - collected.length)
+      const page = await this.client.searchMessages({
+        chatId: query.chatId,
+        query: query.text ?? '',
+        ...(query.fromUser === undefined ? {} : { fromUser: query.fromUser }),
+        offset,
+        limit,
+      })
+      if (page.length === 0) break
+      collected.push(...page)
+      if (page.length < limit) break
+      const last = page[page.length - 1]
+      if (last === undefined || last.id === offset) break
+      offset = last.id
+    }
+    const described = collected.map(message => describe(message))
+    const seen = new Set<number>()
+    const unique = described.filter(message => (seen.has(message.id) ? false : (seen.add(message.id), true)))
+    unique.sort((left, right) => right.id - left.id)
+    return { messages: unique, hasMore: unique.length >= total }
+  }
+
+  /**
    * One message, described like an event.
    *
    * @param query - `{chatId, messageId}`.

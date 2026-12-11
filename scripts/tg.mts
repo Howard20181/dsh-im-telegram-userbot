@@ -11,6 +11,7 @@
  *   node scripts/tg.mjs message --chat <id|@username> --id ID [--json]
  *   node scripts/tg.mjs admins --chat <id|@username> [--json]
  *   node scripts/tg.mjs mentions --chat <id|@username> [--limit N] [--json]
+ *   node scripts/tg.mjs search --chat <id|@username> [--query "<关键词>"] [--user <id|@username>] [--limit N] [--before ID] [--json]
  *   node scripts/tg.mjs stats --chat <id|@username> [--limit N] [--json]
  *   node scripts/tg.mjs media --chat <id|@username> (--id ID | --ids ID,ID) [--out PATH] [--json]
  *   node scripts/tg.mjs send --chat <id|@username> (--text "…" | --text-file PATH | --file PATH) [--kind photo|animation|sticker|document] [--send]
@@ -64,7 +65,7 @@ const command = args[0]
 
 /** Every subcommand this tool dispatches; the usage line and the file header both list them. */
 const COMMANDS = [
-  'chats', 'read', 'stats', 'mentions', 'message', 'admins', 'media', 'style', 'rights',
+  'chats', 'read', 'stats', 'mentions', 'search', 'message', 'admins', 'media', 'style', 'rights',
   'ban', 'unban', 'pin', 'mark-read', 'reactors', 'reactions', 'stickers', 'gifs', 'sticker-file', 'gif-file',
   'send', 'reply', 'edit', 'delete', 'forward', 'send-sticker', 'send-gif',
 ] as const
@@ -796,6 +797,50 @@ try {
       console.log('(没有未读的 @我 消息；Telegram 的提及索引只保留未读，读过即清空)')
     } else {
       console.log(`mentions=${messages.length}`)
+      for (const message of messages) {
+        console.log(lineOf(message, undefined, authorOf(message, byRank, rankOfUser), byAgent(message)))
+      }
+    }
+  } else if (command === 'search') {
+    // The platform's own index: a sender's history or one phrase across the whole chat, without
+    // walking every message to find it.
+    const chatId = chatIdOf(chatArg)
+    const textFlag = flag('query', undefined)
+    const userFlag = flag('user', undefined)
+    const beforeFlag = flag('before', undefined)
+    const text = textFlag === undefined || textFlag === true ? '' : String(textFlag)
+    const fromUser = userFlag === undefined || userFlag === true
+      ? undefined
+      : (/^-?\d+$/.test(String(userFlag))
+          ? String(userFlag)
+          : String(userFlag).startsWith('@') ? String(userFlag) : `@${String(userFlag)}`)
+    const before = beforeFlag === undefined || beforeFlag === true ? undefined : Number(beforeFlag)
+    if (text === '' && fromUser === undefined) fail('需要 --query "<关键词>" 或 --user <id|@username>')
+    const { messages, hasMore } = await reader.search({ chatId, text, fromUser, beforeId: before, limit })
+    const admins = await reader.admins({ chatId }).then(result => result.admins).catch(() => [])
+    const byRank = new Map()
+    for (const admin of admins) {
+      if (admin.rank === '') continue
+      byRank.set(admin.rank, [...(byRank.get(admin.rank) ?? []), admin.name])
+    }
+    const rankOfUser = new Map(admins.filter(admin => admin.rank !== '').map(admin => [String(admin.id), admin.rank]))
+    const ledger = await readLedger()
+    const byAgent = message => ledger.replies[`${chatId}:${message.id}`] !== undefined
+    if (json) {
+      console.log(JSON.stringify({
+        count: messages.length,
+        hasMore,
+        messages: messages.map(message => ({
+          ...message,
+          author: authorOf(message, byRank, rankOfUser),
+          agentReply: byAgent(message),
+          link: messageLink(message.chat, message.id),
+        })),
+      }, null, 2))
+    } else if (messages.length === 0) {
+      console.log('(没有匹配的消息)')
+    } else {
+      console.log(`matched=${messages.length}${hasMore ? ' hasMore=true' : ''}`)
       for (const message of messages) {
         console.log(lineOf(message, undefined, authorOf(message, byRank, rankOfUser), byAgent(message)))
       }
