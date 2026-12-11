@@ -366,3 +366,26 @@ node scripts\smoke-adapter.mjs --keep         # 真机冒烟（保留发出的�
 下的 `.ts` 做类型剥离，发布包里跑的是 `.mjs`）。
 
 适配器契约见 `docs/contracts/dsh-im-adapter-contract.md`，本项目的形态与不变量见 `docs/design.md`。
+
+### 直接在 profile 里挂仓库，省掉打包
+
+开发时要让 profile 跑最新代码，不必每次 `npm pack` 再装 tgz。把 profile 的依赖指到仓库目录：
+
+```powershell
+# C:\Users\WuHao\.dsh\profiles\desktop\package.json
+"dsh-im-telegram-userbot": "file:C:/dev/repo/dsh-im-telegram-userbot"
+```
+
+`pnpm install` 会把这个目录做成**符号链接**，`npm run build` 之后 `lib/` 立刻是新内容，
+不需要重新安装。用 `link:` 也一样。
+
+代价是依赖从**仓库自己的** `node_modules` 解析，profile 进程里因此存在第二份
+`@deepseek-ai/cordis` 与 `@deepseek-ai/schemastery`。实测不影响本包：
+
+- 本包与适配器都**不在运行时 import `@deepseek-ai/cordis`**（只用 `import type { Context }`），
+  所以不会出现「两份 Cordis 实例」的 `ctx` 失效。
+- 配置校验走 `runtime.Config['~standard'].validate()`（`vendor/cordis/src/fiber.ts`），是鸭子类型接口，
+  换一份 `schemastery` 建的 schema 照样被接受。
+
+发布前仍用打包路径验证：`npm pack` 后按 `.tgz` 装一遍，确认发布包的 `files` 集合完整。
+
