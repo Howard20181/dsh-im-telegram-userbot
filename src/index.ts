@@ -176,6 +176,12 @@ export async function apply(ctx: Context, config: RowConfig): Promise<void> {
   // missing. The adapter loads in the background and reports its own failures.
   ctx.plugin(OfficialBot, mounted)
   logger.info(`[telegram] 已挂载官方适配器：账号 ${accountId}`)
+  // The adapter connects only once `telegram-store` exists, and this package does not provide it:
+  // the official store row is denied when its peer pins a DSH release other than the running one.
+  // That denial leaves every other line in this log healthy, so its absence is the symptom.
+  ctx.inject(['telegram-store'], () => {
+    logger.info(`[telegram] telegram-store 已就绪：账号 ${accountId} 可以连接`)
+  })
   provideSources(ctx, resolved, accountId, logger)
 }
 
