@@ -78,6 +78,8 @@ Telegram ──MTProto──▶ @deepseek-ai/cordis-plugin-im-adapter-telegram �
 2. 一条授权：装好后在**插件页本 bundle 页 → `im-telegram` 那一行的「配置」**里点「开始扫码」，
    用手机 Telegram 扫一次；授权以 **grant 记录**的形式写进 DSH 凭据。
 3. DSH 侧已挂载官方 IM 组合包 `@deepseek-ai/dsh-im-bundle`（本适配器只是它下面的一个平台行）。
+4. 与运行时同代的 `@deepseek-ai/dsh-im-telegram-store`（可选 peer，见「安装」一节）；桌面端与
+   Web 端发行版已自带，CLI 或自建 profile 需自行安装。
 
 不需要 Python：整个仓库只有 Node 依赖。
 
@@ -389,20 +391,31 @@ node scripts\smoke-adapter.mjs --keep         # 真机冒烟（保留发出的�
 
 发布前仍用打包路径验证：`npm pack` 后按 `.tgz` 装一遍，确认发布包的 `files` 集合完整。
 
-**目录安装不会装本包的依赖。** 这是 `link:` 的语义，pnpm 只建链接。本包的 bundle patch 会插入
-`im-telegram-store` 这一行（官方适配器 `inject` 的 `telegram-store` 服务由它提供，缺了适配器会一直
-等），而该行的模块名要在 **profile** 里解析，所以 profile 里必须另有这个包及其 peer：
+**`im-telegram-store` 由运行时装，本包不带。** 本包的 bundle patch 会插入 `im-telegram-store`
+这一行——官方适配器 `inject` 的 `telegram-store` 服务由它提供，缺了适配器会一直等下去。该行的
+模块名在 **profile** 的解析基准上查找，所以这个包及其 peer 必须由 profile 或安装处提供：
 
 ```powershell
-pnpm add '@deepseek-ai/dsh-im-telegram-store@0.3.0-alpha.1' `
-         '@deepseek-ai/dsh-credentials@0.3.0-alpha.1' `
-         '@deepseek-ai/dsh-storage-domain@0.3.0-alpha.1' `
-         '@deepseek-ai/dsh-storage@0.3.0-alpha.1'
+pnpm add '@deepseek-ai/dsh-im-telegram-store@0.3.0-rc.1' `
+         '@deepseek-ai/dsh-credentials@0.3.0-rc.1' `
+         '@deepseek-ai/dsh-storage-domain@0.3.0-rc.1' `
+         '@deepseek-ai/dsh-storage@0.3.0-rc.1'
 ```
+
+本包因此把它声明为**可选 peer** 而不是 `dependency`。曾经是 `dependency`，结果那份副本跟着包走，
+在 `link:` 安装下压过了运行时自带的那份，而它的 peer 钉死了随包发布时的 DSH 版本——DSH 一升级，
+这一行就被启动预检判为不兼容。store 的版本天然属于运行时，不该由本包再持有一份。
 
 版本必须与运行时 DSH 同代（`~/.dsh/profiles/<name>` 对应的 DSH 版本）。DSH 在启动时按 peer 做
 兼容性检查，不匹配的行会被直接置为 `disabled`（`packages/boot/app-boot/src/compatibility-preflight.ts`
 的 `deny()`），而且这个判定在启动时完成、HMR 不会解除，只能重启 profile。装错代的典型症状：
 插件页里这一行显示禁用且「启用」无效，本包日志仍打印「已挂载官方适配器」，但适配器其实停在等
 `telegram-store` 的状态，收不到任何消息。
+
+排查时直接读插件管理器的操作记录，它记着每次启用时解析到的版本：
+
+```powershell
+Get-Content "$env:APPDATA\@deepseek-ai\dsh-desktop\plugin-operations\operations.jsonl" -Tail 5
+# 每行的 operation.version 就是该行模块解析到的版本；与运行时不同代即为此问题
+```
 
