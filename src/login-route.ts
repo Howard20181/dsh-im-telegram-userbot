@@ -12,6 +12,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import qrcode from 'qrcode-generator'
 
+import { json, readJson } from './http.ts'
 import type { LoginService } from './login-service.ts'
 import type { LeveledLogger } from './log.ts'
 import type { ServiceContext } from './credentials.ts'
@@ -21,9 +22,6 @@ export const LOGIN_PATH = '/telegram-userbot/login'
 
 /** Absolute path of the QR image the panel draws while a token is live. */
 export const LOGIN_QR_PATH = `${LOGIN_PATH}/qr.svg`
-
-/** Largest JSON body accepted by one action. */
-const MAX_BODY = 1 << 14
 
 /** The route-registration surface this module uses. */
 interface RouteServer {
@@ -95,7 +93,7 @@ async function handleState(login: LoginService, request: IncomingMessage, respon
       json(response, 405, { message: 'method not allowed' })
       return
     }
-    const action = await readAction(request)
+    const action = await readJson(request) as LoginAction
     if (action.action === 'start') {
       json(response, 200, await login.startQr())
       return
@@ -138,32 +136,4 @@ function renderQr(text: string): string {
   qr.addData(text)
   qr.make()
   return qr.createSvgTag({ cellSize: 6, margin: 3, scalable: true })
-}
-
-/** Write one JSON answer. */
-function json(response: ServerResponse, status: number, body: unknown): void {
-  response.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-  })
-  response.end(JSON.stringify(body))
-}
-
-/** Read the JSON action body, bounded. */
-async function readAction(request: IncomingMessage): Promise<LoginAction> {
-  let size = 0
-  const chunks: Buffer[] = []
-  for await (const chunk of request) {
-    const buffer = chunk as Buffer
-    size += buffer.length
-    if (size > MAX_BODY) throw new Error('请求体过大')
-    chunks.push(buffer)
-  }
-  if (chunks.length === 0) return {}
-  const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-  if (parsed === null || typeof parsed !== 'object') return {}
-  const action: LoginAction = {}
-  if ('action' in parsed && typeof parsed.action === 'string') action.action = parsed.action
-  if ('password' in parsed && typeof parsed.password === 'string') action.password = parsed.password
-  return action
 }

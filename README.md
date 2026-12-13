@@ -58,13 +58,19 @@ Telegram ──MTProto──▶ @deepseek-ai/cordis-plugin-im-adapter-telegram �
 | `src/account.ts` | 插件页卡片本身：状态、按钮、操作 |
 | `src/login-service.ts` | 扫码登录状态机：官方 MTProto 客户端，成功后写 grant 记录 |
 | `src/login-route.ts` | 插件设置页扫码面板的两个接口（挂在 DSH 自己的 webServer 上） |
+| `src/settings-route.ts` | 设置页的读写接口：读当前配置、写回并热生效、给选择器搜聊天与人 |
+| `src/settings-page.ts` | 设置页文档本身（一个自包含 HTML，无构建步骤） |
+| `src/directory.ts` | 把 Telegram 的联系人／最近会话／搜索结果归一化成可选的 marked id |
+| `src/authorized-client.ts` | 一次性授权客户端的构造：检查身份、目录搜索共用 |
+| `src/http.ts` | 两个面板共用的 JSON/HTML 应答与有界请求体读取 |
+| `src/client/*.ts` | 浏览器端：行页面上的凭据表单、扫码面板与设置入口（`tsdown` 打成 `lib/client.js`） |
 | `src/described.ts` | `scripts/mtcute-client.mts` 描述平台消息所用的纯类型 |
 | `src/log.ts` | 落盘日志（profile 里排错用） |
 | `src/config.ts` | 行配置 schema（Schemastery） |
 | `scripts/tg.mjs` | 读群/频道：未读数、历史、引用、提及、媒体落地；连的是 grant 记录，与适配器同一份授权 |
 | `scripts/mtcute-client.mts` | `tg.mjs` 的读取层：从 grant 建 mtcute 客户端，26 个方法 |
 | `scripts/smoke-adapter.mjs` | 真机冒烟：在一份 bare Cordis 里挂官方适配器，发文字/图片/引用并删除 |
-| `lib/` | `npm run build` 的产物（`tsc` 输出，发布包入口）；`lib/client.js` 是手写的浏览器 bundle |
+| `lib/` | `npm run build` 的产物（`tsc` 输出，发布包入口）；`lib/client.js` 由 `scripts/build-client.mts` 打包 `src/client/` 生成 |
 | `src/index.js` | 手写的 Host 入口：只把 `lib/index.js` 再导出一次。DSH 从源码启动时会把包的构建入口映射到源码目录（`lib/index.js` → `src/index.js`）并直接 import 这个路径，所以这个文件必须存在；`main` 指向它，构建版与源码版走同一条路 |
 | `skills/telegram-read/` | 上面这件事的工作流说明（装到 `~/.dsh/skills/`） |
 | `presets/chat-reply.patch.yml` | 「聊天回复」模式：把上面这套流程固化成可选的 agent preset |
@@ -217,6 +223,25 @@ userbot 在群里能看到**所有**消息，而 `dsh-im` 只把「私聊」或�
 论坛群按 `group` 入库，话题 id 放 `thread`，回复会自动落回同一话题。
 `dispatch` 的 `delivery`（默认 `steer`）控制派发消息怎么进 agent 正在跑的回合。
 
+### 用设置页改这些字段
+
+手填 id 不现实，所以同一份配置有一个网页界面：插件页本行 →「打开设置页」。它读写的是同一条
+准入规则，保存后立刻生效（走 `configEditor`，本行会重建，不需要重启 profile）。
+
+| 字段 | 界面上的样子 |
+|---|---|
+| `sources[].chats` | 搜索框 + 结果列表点选，已选项显示为可删的 chip；搜索框留空会列出通讯录与最近会话 |
+| `sources[].users` | 同上，按名字或用户名搜人 |
+| `sources[].writable` / `store` / `dispatch` | 勾选框与下拉；`dispatch` 打开后才显示 agent 预设、模型、工作目录、`delivery` |
+| `richMessages` / `debug` / `projectDir` / `logFile` / `apiId` | 普通表单控件 |
+| `apiHash` | 只写：页面上永远拿不到已存的值，只显示「已设置」，留空表示不修改 |
+
+**必须先登录**：选择器要问 Telegram 要联系人与搜索结果，未登录时整页禁用并提示先完成扫码。
+不带符号的 id、拼错的 id 不会被猜出来补全——选不到的条目就是 Telegram 没给出这个结果。
+
+搜索与列表读的是这个账号自己的可见范围：通讯录里的联系人、它参加过的会话，以及
+`contacts.search` 能命中的公开结果。
+
 ## 读群与未读总结
 
 适配器只投递准入规则放行的消息；**读整个群**是另一条路径，走 `scripts/tg.mjs`（在已安装的
@@ -355,15 +380,17 @@ node scripts\tg.mjs mark-read --chat -1001234567890 --id 102 --send   # 真正�
 
 ```powershell
 npm install
-npm run build                                # tsc -p tsconfig.json → lib/
+npm run build                                # 宿主 tsc → lib/；浏览器面 tsc 检查后打包成 lib/client.js
 npm test                                     # build + 单测（账号目录、卡片、grant、凭据、扫码登录、准入配置）
-npm run typecheck                            # src 用 strict；tests / scripts 用 tsconfig.test.json
+npm run typecheck                            # 宿主与浏览器两个面都用 strict；tests 用 tsconfig.test.json
 
 node scripts\smoke-adapter.mjs --keep         # 真机冒烟（保留发出的消息）
 ```
 
-源码是纯 TypeScript（`src/**/*.ts`，`strict: true`）；两处例外是手写的、直接给浏览器和源码启动用的
-`lib/client.js` 与 `src/index.js`，它们不走编译。`tests/` 由 Node 24 的原生类型擦除直接跑 `.ts`；
+源码是纯 TypeScript，`strict: true`，分成两个编译面：`src/*.ts` 是宿主面（`tsconfig.json`，产出 `lib/`），
+`src/client/**/*.ts` 是浏览器面（`tsconfig.client.json`，只做类型检查，由 `scripts/build-client.mts`
+用 tsdown 打包成 `lib/client.js`）。宿主面不包含 `src/client`，所以 `tsc` 不会写 `lib/client.js`。
+唯一的例外是 `src/index.js`：它只把 `lib/index.js` 再导出一次，不走编译。`tests/` 由 Node 24 的原生类型擦除直接跑 `.ts`；
 `scripts/` 是 `.mts`，由 `npm run build` 编译成同目录的 `.mjs` 再运行（Node 拒绝对 `node_modules`
 下的 `.ts` 做类型剥离，发布包里跑的是 `.mjs`）。
 
@@ -418,4 +445,3 @@ pnpm add '@deepseek-ai/dsh-im-telegram-store@0.3.0-rc.1' `
 Get-Content "$env:APPDATA\@deepseek-ai\dsh-desktop\plugin-operations\operations.jsonl" -Tail 5
 # 每行的 operation.version 就是该行模块解析到的版本；与运行时不同代即为此问题
 ```
-

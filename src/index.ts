@@ -24,6 +24,8 @@ import { FileLogger } from './log.ts'
 import { LoginService } from './login-service.ts'
 import { registerLoginRoutes } from './login-route.ts'
 import { selectAccount } from './selection.ts'
+import { registerSettingsRoutes, SETTINGS_SEARCH_PATH, SETTINGS_STATE_PATH, type SettingsContext } from './settings-route.ts'
+import { renderSettingsPage } from './settings-page.ts'
 import { sessionStringFromGrant } from './session-string.ts'
 
 export { Config } from './config.ts'
@@ -133,6 +135,23 @@ export async function apply(ctx: Context, config: RowConfig): Promise<void> {
     const dispose = registerLoginRoutes(scope, login, logger)
     if (dispose !== null) scope.effect(() => dispose, 'dsh-im-telegram-userbot: login routes')
   })
+  // The settings page edits this row's own configuration, so it registers whether or not an account
+  // is signed in yet: without one the page still explains which step is missing.
+  const disposeSettings = registerSettingsRoutes({
+    ctx: ctx as unknown as SettingsContext,
+    config: () => resolved.config,
+    authorize: async () => {
+      const id = await selectAccount(ctx, resolved.config).catch(() => null)
+      if (id === null) return null
+      const credentials = credentialService(ctx)
+      if (credentials === undefined) return null
+      const grant = await readGrant(credentials, userAccountId(Number(id))).catch(() => undefined)
+      return grant === undefined ? null : id
+    },
+    logger,
+    page: renderSettingsPage({ state: SETTINGS_STATE_PATH, search: SETTINGS_SEARCH_PATH }),
+  })
+  if (disposeSettings !== null) ctx.effect(() => disposeSettings, 'dsh-im-telegram-userbot: settings routes')
   registerAccount({ ctx, config: resolved, logger, login })
 
   const api = await resolveApiCredentials(ctx, resolved).catch(error => {

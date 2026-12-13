@@ -2,57 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { LOGIN_PATH, LOGIN_QR_PATH, registerLoginRoutes } from '../lib/login-route.js'
-
-/** Stand-in for the page server: records the routes a plugin registers. */
-class FakeWebServer {
-  routes = []
-
-  register(route) {
-    this.routes.push(route)
-    return () => {
-      this.routes = this.routes.filter(candidate => candidate !== route)
-    }
-  }
-
-  /** @param path - the route's path. @returns the registered route. */
-  route(path) {
-    return this.routes.find(candidate => candidate.path === path)
-  }
-}
-
-/** Stand-in for the request the page server hands a route; the body is what `readAction` reads. */
-class FakeRequest {
-  method: any
-
-  body: any
-
-  constructor(method: any, body: any = undefined) {
-    this.method = method
-    this.body = body
-  }
-
-  async *[Symbol.asyncIterator]() {
-    if (this.body !== undefined) yield Buffer.from(this.body)
-  }
-}
-
-/** Stand-in for the response a route writes: the status, headers and body it produced. */
-class FakeResponse {
-  status = 0
-
-  headers = {}
-
-  body = ''
-
-  writeHead(status, headers) {
-    this.status = status
-    this.headers = headers
-  }
-
-  end(chunk = '') {
-    this.body = typeof chunk === 'string' ? chunk : String(chunk)
-  }
-}
+import { callRoute, FakeRequest, FakeWebServer, recordingLogger } from './route-harness.ts'
 
 /**
  * The stand-in for `LoginService`: each method records the call and answers with a payload the
@@ -95,31 +45,16 @@ function fakeLogin(): any {
 }
 
 /**
- * The logger the routes receive, recording every warning it is given.
- *
- * @param warnings - the array the warnings are appended to.
- * @returns a logger with the four leveled methods.
- */
-function recordingLogger(warnings) {
-  return {
-    info: () => {},
-    warn: message => { warnings.push(message) },
-    error: () => {},
-    debug: () => {},
-  }
-}
-
-/**
  * Register the panel's routes against a fake page server.
  *
  * @param server - the page server to register on, or undefined for a profile that serves no pages.
  * @returns the server, the attempt, the warnings, and the route disposer.
  */
-function mountPanel(server = new FakeWebServer()) {
+function mountPanel(server: FakeWebServer = new FakeWebServer()) {
   const login = fakeLogin()
-  const warnings = []
+  const warnings: string[] = []
   const logger = recordingLogger(warnings)
-  const ctx = { get: name => (name === 'webServer' ? server : undefined) }
+  const ctx = { get: (name: string) => (name === 'webServer' ? server : undefined) }
   const dispose = registerLoginRoutes(ctx, login, logger)
   return { server, login, warnings, dispose }
 }
@@ -132,20 +67,19 @@ function mountPanel(server = new FakeWebServer()) {
  * @returns the response the route wrote.
  */
 async function call(route, request) {
-  const response = new FakeResponse()
-  await route.handler(request, response)
-  return response
+  assert.ok(route !== undefined, 'the route must be registered')
+  return callRoute(route, request)
 }
 
 test('a profile without a web server mounts no routes and says where the panel can run', () => {
-  const warnings = []
+  const warnings: string[] = []
   const dispose = registerLoginRoutes({ get: () => undefined }, fakeLogin(), recordingLogger(warnings))
   assert.equal(dispose, null)
   assert.match(warnings.join(' '), /webServer/)
 })
 
 test('a context without service lookup mounts no routes and stays silent', () => {
-  const warnings = []
+  const warnings: string[] = []
   const dispose = registerLoginRoutes(undefined, fakeLogin(), recordingLogger(warnings))
   assert.equal(dispose, null)
   assert.deepEqual(warnings, [])

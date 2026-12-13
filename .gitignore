@@ -2,7 +2,7 @@ node_modules/
 __pycache__/
 *.pyc
 
-# tsc 产物；客户端 bundle 是手写的，单独入库
+# 构建产物；lib/client.js 是浏览器 bundle，随仓库入库（clone 后不必构建即可被 DSH 加载）
 scripts/*.mjs
 scripts/*.mjs.map
 lib/**/*.js

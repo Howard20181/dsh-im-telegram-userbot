@@ -73,12 +73,14 @@
     "@deepseek-ai/cordis-plugin-im-core": "5.0.1",
     "@deepseek-ai/schemastery": "3.20.0",
     "@types/node": "^24.19.4",
+    "@types/react": "^19.3.3",
+    "tsdown": "^0.22.14",
     "typescript": "^6.0.3"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && tsc -p tsconfig.scripts.json",
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.scripts.json && tsc -p tsconfig.client.json && node scripts/build-client.mjs",
     "prepack": "npm run build",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json && tsc -p tsconfig.test.json",
     "test": "npm run build && node --test \"tests/*.test.ts\""
   },
   "dependencies": {
