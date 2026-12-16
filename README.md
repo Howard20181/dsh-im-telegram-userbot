@@ -287,11 +287,11 @@ account's phone number」；它断言的是**显式传了 `false`**，而不是�
 | 工具 | `action` | 作用 |
 |---|---|---|
 | `telegram_chat` | `chats` | 有哪些会话、各有多少未读 |
-| | `read` | 读某个会话的历史或未读窗口（按时间正序） |
+| | `read` | 读某个会话或论坛话题的历史或未读窗口（按时间正序） |
 | | `message` | 单条消息，含被引用那条的原文 |
 | | `mentions` | 未读里 @ 本账号的消息 |
-| | `search` | 走 Telegram 自己的搜索索引，按关键词或发送者翻历史 |
-| | `stats` | 只看结构：条数、时间跨度、活跃发言人、媒体构成 |
+| | `search` | 走 Telegram 自己的搜索索引，按关键词或发送者翻历史（可限定话题） |
+| | `stats` | 只看结构：条数、时间跨度、活跃发言人、媒体构成（可限定话题） |
 | | `admins` | 管理员列表与各自头衔（匿名发言靠头衔归因） |
 | | `rights` | 本账号在该群的权限位与角色 |
 | | `reactors` / `reactions` | 表情回应分布与单条消息的回应者 |
@@ -321,6 +321,9 @@ account's phone number」；它断言的是**显式传了 `false`**，而不是�
 { "action": "chats", "unread": true, "limit": 30 }
 // 读某个群的未读窗口
 { "action": "read", "chat": "-1001234567890", "limit": 200, "unread": true }
+// 读某个论坛话题（给话题根消息 id 或 t.me 话题链接）
+{ "action": "read", "chat": "-1001234567890", "topic": 1234, "limit": 200 }
+{ "action": "read", "topic": "https://t.me/c/1234567890/1234", "limit": 200 }
 // 管理员与头衔
 { "action": "admins", "chat": "-1001234567890" }
 // 单条
@@ -329,7 +332,9 @@ account's phone number」；它断言的是**显式传了 `false`**，而不是�
 { "action": "media", "chat": "-1001234567890", "id": 1004 }
 ```
 
-`chat` 接受带符号的会话 id（超级群是 `-100…`）或公开群/频道的 `@username`。读出来的消息每行一条，
+`chat` 接受带符号的会话 id（超级群是 `-100…`）或公开群/频道的 `@username`；`read` / `search` / `stats`
+还接受 `t.me` 链接，以及论坛话题 `topic`（话题根消息 id 或 `t.me` 话题链接，话题链接也可直接作为 `chat`）。
+话题消息带 `topic:<根消息 id>` 标记；`read` 的 `unread` 不适用于话题，请改用 `limit` / `before`。读出来的消息每行一条，
 附带三类线索：
 
 | 标记 | 含义 |

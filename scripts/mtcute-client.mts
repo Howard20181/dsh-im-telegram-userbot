@@ -533,7 +533,7 @@ export class TelegramReader {
    * `afterId` reads forward from a message, `beforeId` reads backward from one, and a large `limit`
    * is paged because one request carries at most {@link PAGE_LIMIT} messages.
    *
-   * @param query - `{chatId, limit?, beforeId?, afterId?, fromSelf?}`.
+   * @param query - `{chatId, limit?, beforeId?, afterId?, fromSelf?, threadId?}`.
    * @returns the described messages, oldest first, plus whether the request filled its window.
    */
   async messages(query: {
@@ -542,8 +542,14 @@ export class TelegramReader {
     beforeId?: number
     afterId?: number
     fromSelf?: boolean
+    threadId?: number
   }): Promise<{ messages: DescribedMessage[], hasMore: boolean }> {
     const total = Math.min(query.limit ?? 50, MAX_HISTORY)
+    const afterId = query.afterId
+    const threadId = query.threadId
+    if (threadId !== undefined && afterId !== undefined) {
+      return await this.#topicAfter({ chatId: query.chatId, afterId, fromSelf: query.fromSelf, threadId }, total)
+    }
     const collected: Message[] = []
     let before = query.beforeId
     while (collected.length < total) {
@@ -562,6 +568,57 @@ export class TelegramReader {
   }
 
   /**
+   * Newer messages of one forum topic, oldest first.
+   *
+   * Telegram's search index returns topic messages newest first; reading forward from a cursor
+   * therefore walks back to the cursor and returns the earliest window above it.
+   *
+   * @param query - `{chatId, afterId, fromSelf?, threadId}`.
+   * @param total - maximum messages to return.
+   * @returns the described messages plus whether newer messages remain beyond the window.
+   */
+  async #topicAfter(query: {
+    chatId: number | string
+    afterId: number
+    fromSelf?: boolean
+    threadId: number
+  }, total: number): Promise<{ messages: DescribedMessage[], hasMore: boolean }> {
+    const newer: Message[] = []
+    const seen = new Set<number>()
+    let offset = 0
+    while (true) {
+      const page = await this.client.searchMessages({
+        chatId: query.chatId,
+        query: '',
+        threadId: query.threadId,
+        ...(query.fromSelf === true ? { fromUser: 'me' } : {}),
+        offset,
+        limit: PAGE_LIMIT,
+      })
+      if (page.length === 0) break
+      let reachedCursor = false
+      for (const message of page) {
+        if (message.id <= query.afterId) {
+          reachedCursor = true
+          break
+        }
+        if (!seen.has(message.id)) {
+          seen.add(message.id)
+          newer.push(message)
+        }
+      }
+      if (reachedCursor) break
+      const last = page[page.length - 1]
+      if (last === undefined || last.id === offset) break
+      offset = last.id
+      if (page.length < PAGE_LIMIT) break
+    }
+    newer.sort((left, right) => left.id - right.id)
+    const described = newer.slice(0, total).map(message => describe(message))
+    return { messages: described, hasMore: newer.length > total }
+  }
+
+  /**
    * One page of history.
    *
    * @param query - the window.
@@ -570,11 +627,21 @@ export class TelegramReader {
    * @returns the page, ascending only when reading forward.
    */
   async #page(
-    query: { chatId: number | string, afterId?: number, fromSelf?: boolean },
+    query: { chatId: number | string, afterId?: number, fromSelf?: boolean, threadId?: number },
     limit: number,
     before: number | undefined,
   ): Promise<Message[]> {
     const after = query.afterId
+    if (query.threadId !== undefined) {
+      return this.client.searchMessages({
+        chatId: query.chatId,
+        query: '',
+        threadId: query.threadId,
+        ...(query.fromSelf === true ? { fromUser: 'me' } : {}),
+        offset: before ?? 0,
+        limit,
+      })
+    }
     // The account's own messages are a search by sender: history has no "from me" filter here.
     if (query.fromSelf === true) {
       return this.client.searchMessages({
@@ -609,7 +676,7 @@ export class TelegramReader {
    * A search answers newest first and pages by the id of its last row, so a caller walks a
    * sender's history without reading the whole chat.
    *
-   * @param query - `{chatId, text?, fromUser?, beforeId?, limit?}`.
+   * @param query - `{chatId, text?, fromUser?, beforeId?, limit?, threadId?}`.
    * @returns the matching messages, newest first, and whether the platform has more.
    */
   async search(query: {
@@ -618,6 +685,7 @@ export class TelegramReader {
     fromUser?: string
     beforeId?: number
     limit?: number
+    threadId?: number
   }): Promise<{ messages: DescribedMessage[], hasMore: boolean }> {
     const total = Math.min(query.limit ?? 50, MAX_HISTORY)
     const collected: Message[] = []
@@ -628,6 +696,7 @@ export class TelegramReader {
         chatId: query.chatId,
         query: query.text ?? '',
         ...(query.fromUser === undefined ? {} : { fromUser: query.fromUser }),
+        ...(query.threadId === undefined ? {} : { threadId: query.threadId }),
         offset,
         limit,
       })

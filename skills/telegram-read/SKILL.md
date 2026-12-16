@@ -35,10 +35,10 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 | `action` | 主要参数 | 用途 |
 |---|---|---|
 | `chats` | `unread?` `limit?` `json?` | 列会话，带 `unread=` / `mentions=` 计数和 `t.me` 标识；默认 50 |
-| `read` | `chat` `limit?` `unread?` `fromMe?` `before?` `after?` `chunk?` `out?` `media?` `json?` | 读消息，按时间正序，带发送者归因；`chunk`+`out` 落盘分片，`media:true` 把图按原顺序嵌进分片 |
-| `stats` | `chat` `limit?` `json?` | 条数、时间跨度、活跃发言人、每日量、媒体构成 |
+| `read` | `chat` `topic?` `limit?` `unread?` `fromMe?` `before?` `after?` `chunk?` `out?` `media?` `json?` | 读消息或论坛话题，按时间正序，带发送者归因；`chunk`+`out` 落盘分片，`media:true` 把图按原顺序嵌进分片 |
+| `stats` | `chat` `topic?` `limit?` `json?` | 条数、时间跨度、活跃发言人、每日量、媒体构成（可限定话题） |
 | `mentions` | `chat` `limit?` `json?` | 未读里 @ 自己的消息 |
-| `search` | `chat` `query?` `user?` `limit?` `before?` `json?` | 走 Telegram 搜索索引：按关键词或发送者翻历史；`query` 与 `user` 可同时用、至少给一个 |
+| `search` | `chat` `topic?` `query?` `user?` `limit?` `before?` `json?` | 走 Telegram 搜索索引：按关键词或发送者翻历史（可限定话题）；`query` 与 `user` 可同时用、至少给一个 |
 | `message` | `chat` `id` `json?` | 单条消息 |
 | `admins` | `chat` `json?` | 管理员列表与各自头衔 |
 | `rights` | `chat` `json?` | 本账号在该群的权限位与角色 |
@@ -46,7 +46,10 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 | `reactions` | `chat` `id` `json?` | 单条消息的回应与每个回应者的延迟 |
 | `style` | `chat?` `all?` `limit?` `out?` `json?` | 统计本账号的说话方式，生成风格档案；纯计算 |
 
-`chat` 接受带符号的会话 id（超级群是 `-100…`）或公开群/频道的 `@username`。
+`chat` 接受带符号的会话 id（超级群是 `-100…`）或公开群/频道的 `@username`；`read` / `search` / `stats`
+还接受 `t.me` 链接。读论坛话题时给 `topic` 传话题根消息 id 或 `t.me` 话题链接（话题链接也可直接作为 `chat`），
+例如 `{"action":"read","topic":"https://t.me/c/1234567890/1234","limit":200}`；读出的消息会带 `topic:<根消息 id>` 标记。
+话题读取不支持 `unread`，请改用 `limit` / `before`。
 `limit` 默认 100（`chats` 为 50），不设硬上限：一次读几千条会明显变慢，上万条用 `chunk` 落盘分片；
 要接着往回翻更早的历史用 `before <本页最小 id>`。`unread` 先查该会话未读数，再读最近的 `min(limit, 未读数)` 条；
 `unread` 不带 `limit` 时自动取全部未读（上限 30000）。`fromMe: true` 只读本账号在这个会话说过的话。

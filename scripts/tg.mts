@@ -7,12 +7,12 @@
  *
  * Usage:
  *   node scripts/tg.mjs chats [--unread] [--limit N] [--json]
- *   node scripts/tg.mjs read --chat <id|@username> [--limit N] [--unread] [--chunk N --out DIR [--media]] [--before ID] [--after ID] [--json]
+ *   node scripts/tg.mjs read --chat <id|@username|链接> [--topic ID|链接] [--limit N] [--unread] [--chunk N --out DIR [--media]] [--before ID] [--after ID] [--json]
  *   node scripts/tg.mjs message --chat <id|@username> --id ID [--json]
  *   node scripts/tg.mjs admins --chat <id|@username> [--json]
  *   node scripts/tg.mjs mentions --chat <id|@username> [--limit N] [--json]
- *   node scripts/tg.mjs search --chat <id|@username> [--query "<关键词>"] [--user <id|@username>] [--limit N] [--before ID] [--json]
- *   node scripts/tg.mjs stats --chat <id|@username> [--limit N] [--json]
+ *   node scripts/tg.mjs search --chat <id|@username|链接> [--topic ID|链接] [--query "<关键词>"] [--user <id|@username>] [--limit N] [--before ID] [--json]
+ *   node scripts/tg.mjs stats --chat <id|@username|链接> [--topic ID|链接] [--limit N] [--json]
  *   node scripts/tg.mjs media --chat <id|@username> (--id ID | --ids ID,ID) [--out PATH] [--json]
  *   node scripts/tg.mjs send --chat <id|@username> (--text "…" | --text-file PATH | --file PATH) [--kind photo|animation|sticker|document] [--send]
  *   node scripts/tg.mjs reply --chat <id|@username> --id ID (--text "…" | --text-file PATH | --file PATH) [--send]
@@ -511,6 +511,89 @@ function chatIdOf(value) {
   return parsed
 }
 
+/** Parse a public or private t.me message, topic or topic-message link. */
+function telegramLinkOf(value) {
+  if (typeof value !== 'string') return undefined
+  const text = value.trim()
+  if (!/^(?:https?:\/\/)?(?:www\.)?(?:t\.me|telegram\.me)\//i.test(text)) return undefined
+  let url
+  try {
+    url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`)
+  } catch {
+    return undefined
+  }
+  if (!/^(?:www\.)?(?:t\.me|telegram\.me)$/i.test(url.hostname)) return undefined
+  let parts
+  try {
+    parts = url.pathname.split('/').filter(part => part !== '').map(decodeURIComponent)
+  } catch {
+    return undefined
+  }
+  let chatId
+  let rest
+  if (parts[0]?.toLowerCase() === 'c') {
+    if (parts.length < 3 || !/^\d+$/.test(parts[1] ?? '')) return undefined
+    const channel = Number(parts[1])
+    if (!Number.isSafeInteger(channel) || channel <= 0) return undefined
+    chatId = -(1000000000000 + channel)
+    rest = parts.slice(2)
+  } else {
+    const username = parts[0]
+    if (username === undefined || !/^[A-Za-z0-9_]{4,}$/.test(username)) return undefined
+    chatId = `@${username}`
+    rest = parts.slice(1)
+  }
+  const first = rest[0]
+  if (first === undefined || !/^\d+$/.test(first)) return undefined
+  const messageId = Number(first)
+  if (!Number.isSafeInteger(messageId) || messageId <= 0) return undefined
+  const threadParam = url.searchParams.get('thread')
+  const second = rest[1]
+  let threadId
+  if (threadParam !== null && /^\d+$/.test(threadParam)) threadId = Number(threadParam)
+  else if (second !== undefined && /^\d+$/.test(second)) threadId = messageId
+  if (threadId !== undefined && (!Number.isSafeInteger(threadId) || threadId <= 0)) threadId = undefined
+  return threadId === undefined ? { chatId, messageId } : { chatId, messageId, threadId }
+}
+
+/** Resolve `--chat` and `--topic`; a t.me topic link also supplies the chat. */
+function topicTargetOf(chatValue, topicValue) {
+  let topicChat
+  let threadId
+  if (topicValue !== undefined) {
+    if (topicValue === true) fail('--topic 需要话题根消息 id 或 t.me 话题链接')
+    const raw = String(topicValue).trim()
+    if (/^\d+$/.test(raw)) {
+      const parsed = Number(raw)
+      if (!Number.isSafeInteger(parsed) || parsed <= 0) fail(`--topic 需要正整数，收到 ${raw}`)
+      threadId = parsed
+    } else {
+      const link = telegramLinkOf(raw)
+      if (link === undefined) fail(`--topic 需要话题根消息 id 或 t.me 话题链接，收到 ${raw}`)
+      topicChat = link.chatId
+      threadId = link.threadId ?? link.messageId
+    }
+  }
+  let chatId
+  const chat = chatValue === true ? undefined : chatValue
+  if (chat !== undefined) {
+    const chatLink = telegramLinkOf(chat)
+    if (chatLink === undefined) {
+      chatId = chatIdOf(chat)
+    } else {
+      chatId = chatLink.chatId
+      if (threadId === undefined) threadId = chatLink.threadId ?? chatLink.messageId
+      else if (chatLink.threadId !== undefined && chatLink.threadId !== threadId) fail('--chat 链接与 --topic 的话题不一致')
+    }
+  }
+  if (chatId === undefined) {
+    if (topicChat === undefined) fail('需要 --chat <id|@username|链接> 或带链接的 --topic')
+    chatId = topicChat
+  }
+  if (topicChat !== undefined && String(topicChat) !== String(chatId)) fail('--topic 链接与会话不一致')
+  return threadId === undefined ? { chatId } : { chatId, threadId }
+}
+
 /**
  * Whether the value is a restriction mode the platform accepts.
  *
@@ -545,7 +628,7 @@ try {
   } else if (command === 'read' && Number(flag('chunk', 0)) > 0 && flag('out', undefined) !== undefined) {
     // Long windows are read in batches and written as they arrive: a six-figure unread count
     // takes tens of minutes, and a run that dies at 90% must leave 90% on disk.
-    const chatId = chatIdOf(chatArg)
+    const { chatId, threadId } = topicTargetOf(chatArg, flag('topic', undefined))
     const chunkSize = Number(flag('chunk', 0))
     const outFlag = flag('out', undefined)
     if (outFlag === true) fail('--out 需要一个目录路径')
@@ -624,6 +707,7 @@ try {
     const writeIndex = async () => {
       await writeFile(join(dir, 'index.json'), `${JSON.stringify({
         chat: { id: chatId, title },
+        ...(threadId === undefined ? {} : { topic: threadId }),
         read,
         requested: total,
         reachedStart,
@@ -639,6 +723,7 @@ try {
           chatId,
           limit: want,
           fromSelf,
+          ...(threadId === undefined ? {} : { threadId }),
           ...(cursor === undefined ? {} : { beforeId: cursor }),
         }))
         if (page.messages.length === 0) {
@@ -663,7 +748,7 @@ try {
     console.log(`${dir} total=${read} parts=${parts.length}`)
     console.log(`最早 ${times[0] ?? '-'} 最新 ${times.at(-1) ?? '-'}`)
   } else if (command === 'read') {
-    const chatId = chatIdOf(chatArg)
+    const { chatId, threadId } = topicTargetOf(chatArg, flag('topic', undefined))
     const limitFlag = flag('limit', undefined)
     let count = limit
     if (flag('unread', false) === true) {
@@ -679,6 +764,7 @@ try {
       chatId,
       limit: count,
       fromSelf: flag('from-me', false) === true,
+      ...(threadId === undefined ? {} : { threadId }),
       ...(before === undefined || before === true ? {} : { beforeId: Number(before) }),
       ...(after === undefined || after === true ? {} : { afterId: Number(after) }),
     }))
@@ -804,7 +890,7 @@ try {
   } else if (command === 'search') {
     // The platform's own index: a sender's history or one phrase across the whole chat, without
     // walking every message to find it.
-    const chatId = chatIdOf(chatArg)
+    const { chatId, threadId } = topicTargetOf(chatArg, flag('topic', undefined))
     const textFlag = flag('query', undefined)
     const userFlag = flag('user', undefined)
     const beforeFlag = flag('before', undefined)
@@ -816,7 +902,7 @@ try {
           : String(userFlag).startsWith('@') ? String(userFlag) : `@${String(userFlag)}`)
     const before = beforeFlag === undefined || beforeFlag === true ? undefined : Number(beforeFlag)
     if (text === '' && fromUser === undefined) fail('需要 --query "<关键词>" 或 --user <id|@username>')
-    const { messages, hasMore } = await reader.search({ chatId, text, fromUser, beforeId: before, limit })
+    const { messages, hasMore } = await reader.search({ chatId, text, fromUser, ...(threadId === undefined ? {} : { threadId }), beforeId: before, limit })
     const admins = await reader.admins({ chatId }).then(result => result.admins).catch(() => [])
     const byRank = new Map()
     for (const admin of admins) {
@@ -846,8 +932,8 @@ try {
       }
     }
   } else if (command === 'stats') {
-    const chatId = chatIdOf(chatArg)
-    const page = await guarded(() => reader.messages({ chatId, limit }))
+    const { chatId, threadId } = topicTargetOf(chatArg, flag('topic', undefined))
+    const page = await guarded(() => reader.messages({ chatId, limit, ...(threadId === undefined ? {} : { threadId }) }))
     const messages = page.messages
     const bySender = new Map()
     const byDay = new Map()

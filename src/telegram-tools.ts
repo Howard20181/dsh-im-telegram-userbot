@@ -138,6 +138,7 @@ export interface TelegramReader {
     beforeId?: number
     afterId?: number
     fromSelf?: boolean
+    threadId?: number
   }): Promise<{ messages: ReaderMessage[]; hasMore: boolean }>
   search(query: {
     chatId: Peer
@@ -145,6 +146,7 @@ export interface TelegramReader {
     fromUser?: string
     beforeId?: number
     limit?: number
+    threadId?: number
   }): Promise<{ messages: ReaderMessage[]; hasMore: boolean }>
   message(query: { chatId: Peer; messageId: number }): Promise<{ message: ReaderMessage }>
   admins(query: { chatId: Peer }): Promise<{ admins: AdminRow[] }>
@@ -275,6 +277,99 @@ function chatOf(value: unknown): Peer {
   return parsed
 }
 
+/** One parsed t.me message, topic or topic-message link. */
+interface TelegramLink {
+  chatId: Peer
+  /** Message id in the link; on a topic root link this is also the topic id. */
+  messageId: number
+  /** Topic id when the link explicitly points inside a topic. */
+  threadId?: number
+}
+
+/** Parse a public or private t.me link into its chat, message and optional topic ids. */
+function telegramLinkOf(value: unknown): TelegramLink | undefined {
+  if (typeof value !== 'string') return undefined
+  const text = value.trim()
+  if (!/^(?:https?:\/\/)?(?:www\.)?(?:t\.me|telegram\.me)\//i.test(text)) return undefined
+  let url: URL
+  try {
+    url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`)
+  } catch {
+    return undefined
+  }
+  if (!/^(?:www\.)?(?:t\.me|telegram\.me)$/i.test(url.hostname)) return undefined
+  let parts: string[]
+  try {
+    parts = url.pathname.split('/').filter(part => part !== '').map(decodeURIComponent)
+  } catch {
+    return undefined
+  }
+  let chatId: Peer
+  let rest: string[]
+  if (parts[0]?.toLowerCase() === 'c') {
+    if (parts.length < 3 || !/^\d+$/.test(parts[1] ?? '')) return undefined
+    const channel = Number(parts[1])
+    if (!Number.isSafeInteger(channel) || channel <= 0) return undefined
+    chatId = -(1000000000000 + channel)
+    rest = parts.slice(2)
+  } else {
+    const username = parts[0]
+    if (username === undefined || !/^[A-Za-z0-9_]{4,}$/.test(username)) return undefined
+    chatId = `@${username}`
+    rest = parts.slice(1)
+  }
+  const first = rest[0]
+  if (first === undefined || !/^\d+$/.test(first)) return undefined
+  const messageId = Number(first)
+  if (!Number.isSafeInteger(messageId) || messageId <= 0) return undefined
+  const threadParam = url.searchParams.get('thread')
+  const second = rest[1]
+  let threadId: number | undefined
+  if (threadParam !== null && /^\d+$/.test(threadParam)) threadId = Number(threadParam)
+  else if (second !== undefined && /^\d+$/.test(second)) threadId = messageId
+  if (threadId !== undefined && (!Number.isSafeInteger(threadId) || threadId <= 0)) threadId = undefined
+  return threadId === undefined ? { chatId, messageId } : { chatId, messageId, threadId }
+}
+
+/**
+ * Resolve the chat and optional forum topic for read/search/stats.
+ *
+ * `chat` may be an id, @username or a t.me link. `topic` accepts the topic root message id or a
+ * t.me topic link; a topic link given without `chat` also names the chat.
+ */
+function topicTargetOf(args: Record<string, unknown>): { chatId: Peer; threadId?: number } {
+  let topicChat: Peer | undefined
+  let threadId: number | undefined
+  if (args.topic !== undefined) {
+    const raw = typeof args.topic === 'string' ? args.topic.trim() : String(args.topic)
+    if (/^\d+$/.test(raw)) {
+      threadId = positiveInt(raw, 'topic')
+    } else {
+      const link = telegramLinkOf(args.topic)
+      if (link === undefined) throw new Error(`topic 需要话题根消息 id 或 t.me 话题链接，收到 ${String(args.topic)}`)
+      topicChat = link.chatId
+      threadId = link.threadId ?? link.messageId
+    }
+  }
+  let chatId: Peer | undefined
+  if (args.chat !== undefined) {
+    const chatLink = telegramLinkOf(args.chat)
+    if (chatLink === undefined) {
+      chatId = chatOf(args.chat)
+    } else {
+      chatId = chatLink.chatId
+      if (threadId === undefined) threadId = chatLink.threadId ?? chatLink.messageId
+      else if (chatLink.threadId !== undefined && chatLink.threadId !== threadId) throw new Error('chat 链接与 topic 的话题不一致')
+    }
+  }
+  if (chatId === undefined) {
+    if (topicChat === undefined) throw new Error('chat 必填：给会话 id（超级群是 -100…）、@username 或话题链接')
+    chatId = topicChat
+  }
+  if (topicChat !== undefined && String(topicChat) !== String(chatId)) throw new Error('topic 链接与会话不一致')
+  return threadId === undefined ? { chatId } : { chatId, threadId }
+}
+
 /** Resolve a `--user` style parameter, refusing phone numbers. */
 function userOf(value: unknown): string {
   if (typeof value !== 'string' || value.trim() === '') throw new Error('user 必填：给用户 id 或 @username')
@@ -343,7 +438,7 @@ interface ActionContext {
 function chatTool(actions: Record<string, Action>): ToolRegistration {
   return {
     name: 'telegram_chat',
-    description: 'Read Telegram chats and messages with the account\'s own session: list chats with unread counts, read a chat\'s history or unread window, get one message, search by keyword or sender, list unread @mentions, summarize message stats, list admins, show this account\'s rights, or compute a writing-style profile. Actions: chats, read, message, mentions, search, stats, admins, rights, reactors, reactions, style. Text lines include ids, timestamps, reply/mention/media notes and t.me links.',
+    description: 'Read Telegram chats and messages with the account\'s own session: list chats with unread counts, read a chat\'s or forum topic\'s history or unread window, get one message, search by keyword or sender, list unread @mentions, summarize message stats, list admins, show this account\'s rights, or compute a writing-style profile. Actions: chats, read, message, mentions, search, stats, admins, rights, reactors, reactions, style. Text lines include ids, timestamps, reply/mention/media/topic notes and t.me links.',
     parameters: {
       action: {
         type: 'string',
@@ -351,12 +446,13 @@ function chatTool(actions: Record<string, Action>): ToolRegistration {
         enum: ['chats', 'read', 'message', 'mentions', 'search', 'stats', 'admins', 'rights', 'reactors', 'reactions', 'style'],
         description: 'What to read.',
       },
-      chat: { type: 'string', description: 'Chat id (a supergroup is -100…) or @username. Required for read/message/mentions/search/stats/admins/rights/reactors/reactions, optional for style.' },
+      chat: { type: 'string', description: 'Chat id (a supergroup is -100…) or @username. read/search/stats also accept a t.me link (a topic root link reads that topic). Required for read/message/mentions/search/stats/admins/rights/reactors/reactions unless a topic link supplies the chat, optional for style.' },
+      topic: { type: 'string', description: 'For read/search/stats: forum topic id (its root message id) or a t.me topic link, e.g. 1234 or https://t.me/c/1234567890/1234. A topic link also supplies the chat when chat is omitted.' },
       id: { type: 'integer', description: 'Message id, for message and reactions.' },
       query: { type: 'string', description: 'For search: keyword to look for. Give query or user.' },
       user: { type: 'string', description: 'For search: only messages from this user id or @username.' },
       limit: { type: 'integer', description: 'Maximum rows to return. Defaults: chats 50, read/mentions/search 100, stats 100, reactors 100. For read with out+chunk it is the total to read.' },
-      unread: { type: 'boolean', description: 'For chats: only chats with unread messages. For read: read the unread window.' },
+      unread: { type: 'boolean', description: 'For chats: only chats with unread messages. For read: read the unread window (not supported for forum topics).' },
       fromMe: { type: 'boolean', description: 'For read: only this account\'s own messages.' },
       before: { type: 'integer', description: 'For read/search: read older than this message id.' },
       after: { type: 'integer', description: 'For read: read newer than this message id.' },
@@ -449,11 +545,12 @@ function buildReadActions(context: ActionContext): Record<string, Action> {
     }),
 
     read: args => context.run(async reader => {
-      const chatId = chatOf(args.chat)
+      const { chatId, threadId } = topicTargetOf(args)
       const wantLimit = args.limit === undefined ? undefined : limitOf(args.limit, 100)
       const limit = wantLimit ?? 100
       let count = limit
       if (args.unread === true) {
+        if (threadId !== undefined) throw new Error('话题读取不支持 unread，请改用 limit/before')
         const { chats } = await reader.dialogs({ limit: 200 })
         const row = chats.find(chat => String(chat.id) === String(chatId))
         const wanted = row === undefined ? limit : Math.max(row.unread, 1)
@@ -461,7 +558,7 @@ function buildReadActions(context: ActionContext): Record<string, Action> {
       }
       const chunk = args.chunk === undefined ? 0 : positiveInt(args.chunk, 'chunk')
       if (chunk > 0 && typeof args.out === 'string' && args.out.trim() !== '') {
-        return await readChunked(reader, chatId, count, chunk, args)
+        return await readChunked(reader, chatId, count, chunk, args, threadId)
       }
       const before = args.before === undefined ? undefined : positiveInt(args.before, 'before')
       const after = args.after === undefined ? undefined : positiveInt(args.after, 'after')
@@ -469,6 +566,7 @@ function buildReadActions(context: ActionContext): Record<string, Action> {
         chatId,
         limit: count,
         fromSelf: args.fromMe === true,
+        ...(threadId === undefined ? {} : { threadId }),
         ...(before === undefined ? {} : { beforeId: before }),
         ...(after === undefined ? {} : { afterId: after }),
       }))
@@ -562,13 +660,20 @@ function buildReadActions(context: ActionContext): Record<string, Action> {
     }),
 
     search: args => context.run(async reader => {
-      const chatId = chatOf(args.chat)
+      const { chatId, threadId } = topicTargetOf(args)
       const text = typeof args.query === 'string' ? args.query : ''
       const userText = typeof args.user === 'string' && args.user.trim() !== '' ? args.user.trim() : undefined
       const fromUser = userText === undefined ? undefined : /^-?\d+$/.test(userText) ? userText : userText.startsWith('@') ? userText : `@${userText}`
       if (text === '' && fromUser === undefined) throw new Error('需要 query 关键词或 user（用户 id 或 @username）')
       const before = args.before === undefined ? undefined : positiveInt(args.before, 'before')
-      const { messages, hasMore } = await reader.search({ chatId, text, fromUser, ...(before === undefined ? {} : { beforeId: before }), limit: limitOf(args.limit, 100) })
+      const { messages, hasMore } = await reader.search({
+        chatId,
+        text,
+        fromUser,
+        ...(threadId === undefined ? {} : { threadId }),
+        ...(before === undefined ? {} : { beforeId: before }),
+        limit: limitOf(args.limit, 100),
+      })
       const { byRank, rankOfUser } = await adminMaps(reader, chatId)
       const ledger = await readLedger()
       const byAgent = (message: ReaderMessage): boolean => agentFlag(ledger.replies, chatId, message.id)
@@ -589,8 +694,12 @@ function buildReadActions(context: ActionContext): Record<string, Action> {
     }),
 
     stats: args => context.run(async reader => {
-      const chatId = chatOf(args.chat)
-      const page = await guarded(() => reader.messages({ chatId, limit: limitOf(args.limit, 100) }))
+      const { chatId, threadId } = topicTargetOf(args)
+      const page = await guarded(() => reader.messages({
+        chatId,
+        limit: limitOf(args.limit, 100),
+        ...(threadId === undefined ? {} : { threadId }),
+      }))
       const messages = page.messages
       const bySender = new Map<string, number>()
       const byDay = new Map<string, number>()
@@ -737,6 +846,7 @@ async function readChunked(
   total: number,
   chunkSize: number,
   args: Record<string, unknown>,
+  threadId?: number,
 ): Promise<string> {
   const dir = resolve(String(args.out))
   await mkdir(dir, { recursive: true })
@@ -773,6 +883,7 @@ async function readChunked(
   const writeIndex = async (): Promise<void> => {
     await writeFile(join(dir, 'index.json'), `${JSON.stringify({
       chat: { id: chatId, title },
+      ...(threadId === undefined ? {} : { topic: threadId }),
       read,
       requested: total,
       reachedStart,
@@ -813,6 +924,7 @@ async function readChunked(
         chatId,
         limit: want,
         fromSelf,
+        ...(threadId === undefined ? {} : { threadId }),
         ...(cursor === undefined ? {} : { beforeId: cursor }),
       }))
       if (page.messages.length === 0) {

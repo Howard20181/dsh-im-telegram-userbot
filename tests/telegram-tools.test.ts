@@ -271,6 +271,63 @@ test('read unread takes its count from the dialog unread counter', async () => {
   assert.equal(messageCall.limit, 2)
 })
 
+test('read with a topic passes threadId to the reader and labels topic messages', async () => {
+  const fake = makeReader({ messages: [message(10, { threadId: 1234, text: 'topic post' })] })
+  const { tools } = mount({ fake })
+  const answer = await tools.get('telegram_chat')!.execute({ action: 'read', chat: '-1001234567890', topic: 1234, limit: 5 })
+  assert.match(answer, /topic post/)
+  assert.match(answer, /topic:1234/)
+  assert.deepEqual(fake.state.calls.find(([name]) => name === 'messages')?.[1], {
+    chatId: -1001234567890,
+    limit: 5,
+    fromSelf: false,
+    threadId: 1234,
+  })
+})
+
+test('a t.me topic link supplies chat and topic, and topic read refuses unread', async () => {
+  const fake = makeReader({ messages: [message(11, { threadId: 1234 })] })
+  const { tools } = mount({ fake })
+  await tools.get('telegram_chat')!.execute({
+    action: 'read',
+    topic: 'https://t.me/c/1234567890/1234',
+    limit: 1,
+  })
+  const call = fake.state.calls.find(([name]) => name === 'messages')?.[1] as { chatId: number; threadId: number }
+  assert.equal(call.chatId, -1001234567890)
+  assert.equal(call.threadId, 1234)
+  await tools.get('telegram_chat')!.execute({
+    action: 'read',
+    chat: 'https://t.me/c/1234567890/1234',
+    limit: 1,
+  })
+  const second = fake.state.calls.filter(([name]) => name === 'messages')[1]?.[1] as { chatId: number; threadId: number }
+  assert.equal(second.chatId, -1001234567890)
+  assert.equal(second.threadId, 1234)
+  await assert.rejects(
+    () => tools.get('telegram_chat')!.execute({ action: 'read', chat: '-1001234567890', topic: 1234, unread: true }),
+    /话题读取不支持 unread/,
+  )
+})
+
+test('topic read also applies to chunked output, search and stats', async () => {
+  const fake = makeReader({ messages: [message(12, { threadId: 1234 })] })
+  const { tools } = mount({ fake })
+  await tools.get('telegram_chat')!.execute({
+    action: 'read', chat: '-1001234567890', topic: 1234, limit: 1, chunk: 10, out: join(STATE, 'topic-chunk'),
+  })
+  const chunkCall = fake.state.calls.find(([name]) => name === 'messages')?.[1] as { threadId: number }
+  assert.equal(chunkCall.threadId, 1234)
+  await tools.get('telegram_chat')!.execute({
+    action: 'search', chat: '-1001234567890', topic: 1234, query: 'hello', limit: 1,
+  })
+  const searchCall = fake.state.calls.find(([name]) => name === 'search')?.[1] as { threadId: number }
+  assert.equal(searchCall.threadId, 1234)
+  await tools.get('telegram_chat')!.execute({ action: 'stats', chat: '-1001234567890', topic: 1234, limit: 1 })
+  const statsCall = fake.state.calls.filter(([name]) => name === 'messages')[1]?.[1] as { threadId: number }
+  assert.equal(statsCall.threadId, 1234)
+})
+
 test('a message action renders one message and refuses a missing id', async () => {
   const fake = makeReader({ messages: [message(5)] })
   const { tools } = mount({ fake })
