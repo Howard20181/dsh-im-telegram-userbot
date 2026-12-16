@@ -184,10 +184,10 @@ export function fakeClient(data: FakeClientData = {}): { client: DirectoryClient
         if (data.dialogsError !== undefined) throw new Error(data.dialogsError)
         for (const dialog of peers) yield dialog
       },
-      async call(request: SearchRequest): Promise<SearchAnswer> {
-        calls.searches.push(request)
+      async call(request) {
+        calls.searches.push(request as SearchRequest)
         if (data.searchError !== undefined) throw new Error(data.searchError)
-        return { _: 'contacts.search', ...data.searchAnswer } as SearchAnswer
+        return { _: 'contacts.search', ...data.searchAnswer }
       },
     },
   }

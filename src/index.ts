@@ -26,6 +26,7 @@ import { registerLoginRoutes } from './login-route.ts'
 import { selectAccount } from './selection.ts'
 import { registerSettingsRoutes, SETTINGS_SEARCH_PATH, SETTINGS_STATE_PATH, type SettingsContext } from './settings-route.ts'
 import { renderSettingsPage } from './settings-page.ts'
+import { registerTelegramTools } from './tools.ts'
 import { sessionStringFromGrant } from './session-string.ts'
 
 export { Config } from './config.ts'
@@ -135,23 +136,29 @@ export async function apply(ctx: Context, config: RowConfig): Promise<void> {
     const dispose = registerLoginRoutes(scope, login, logger)
     if (dispose !== null) scope.effect(() => dispose, 'dsh-im-telegram-userbot: login routes')
   })
+  // Both the settings page and the tools act on the account this row runs, and both must answer
+  // before one is signed in, so the lookup is one closure they share.
+  const authorize = async (): Promise<string | null> => {
+    const id = await selectAccount(ctx, resolved.config).catch(() => null)
+    if (id === null) return null
+    const credentials = credentialService(ctx)
+    if (credentials === undefined) return null
+    const grant = await readGrant(credentials, userAccountId(Number(id))).catch(() => undefined)
+    return grant === undefined ? null : id
+  }
   // The settings page edits this row's own configuration, so it registers whether or not an account
   // is signed in yet: without one the page still explains which step is missing.
   const disposeSettings = registerSettingsRoutes({
     ctx: ctx as unknown as SettingsContext,
     config: () => resolved.config,
-    authorize: async () => {
-      const id = await selectAccount(ctx, resolved.config).catch(() => null)
-      if (id === null) return null
-      const credentials = credentialService(ctx)
-      if (credentials === undefined) return null
-      const grant = await readGrant(credentials, userAccountId(Number(id))).catch(() => undefined)
-      return grant === undefined ? null : id
-    },
+    authorize,
     logger,
     page: renderSettingsPage({ state: SETTINGS_STATE_PATH, search: SETTINGS_SEARCH_PATH }),
   })
   if (disposeSettings !== null) ctx.effect(() => disposeSettings, 'dsh-im-telegram-userbot: settings routes')
+  // The contact and block tools answer with a readable refusal before a sign-in rather than
+  // disappearing, so a model that has them described is never left guessing why they are absent.
+  registerTelegramTools({ ctx, config: () => resolved.config, authorize, logger })
   registerAccount({ ctx, config: resolved, logger, login })
 
   const api = await resolveApiCredentials(ctx, resolved).catch(error => {

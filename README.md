@@ -63,6 +63,8 @@ Telegram ──MTProto──▶ @deepseek-ai/cordis-plugin-im-adapter-telegram �
 | `src/directory.ts` | 把 Telegram 的联系人／最近会话／搜索结果归一化成可选的 marked id |
 | `src/authorized-client.ts` | 一次性授权客户端的构造：检查身份、目录搜索共用 |
 | `src/http.ts` | 两个面板共用的 JSON/HTML 应答与有界请求体读取 |
+| `src/contacts.ts` | 通讯录与黑名单的领域操作：列、增/改名、删、拉黑、取消拉黑 |
+| `src/tools.ts` | 把上面这些操作注册成模型可调用的工具 |
 | `src/client/*.ts` | 浏览器端：行页面上的凭据表单、扫码面板与设置入口（`tsdown` 打成 `lib/client.js`） |
 | `src/described.ts` | `scripts/mtcute-client.mts` 描述平台消息所用的纯类型 |
 | `src/log.ts` | 落盘日志（profile 里排错用） |
@@ -242,6 +244,35 @@ userbot 在群里能看到**所有**消息，而 `dsh-im` 只把「私聊」或�
 搜索与列表读的是这个账号自己的可见范围：通讯录里的联系人、它参加过的会话，以及
 `contacts.search` 能命中的公开结果。
 
+## 联系人与拉黑（工具）
+
+下面这些操作是给 agent 调用的工具，不是设置页上的表单：设置页改的是本行配置，这些改的是
+Telegram 账号本身的数据。两个工具都在**已登录之后**才有意义，未登录时调用会直接说明缺哪一步。
+
+| 工具 | `action` | 作用 |
+|---|---|---|
+| `telegram_contacts` | `list` | 列出通讯录，标注哪些已被拉黑 |
+| | `add` | 加联系人；对已有联系人就是改名（Telegram 没有单独的改名接口） |
+| | `remove` | 从通讯录删除，一次可以给多个 |
+| `telegram_block` | `list` | 列出被拉黑的人 |
+| | `block` / `unblock` | 拉黑 / 取消拉黑 |
+
+联系人用 **user id 或 username** 指定，不要求数字 id。
+
+### 手机号码
+
+**这些工具不接受手机号，也不分享本账号的号码。** 三条约束是分开的：
+
+- 参数层面：以 `+` 开头的数字一律拒绝，因为 Telegram 在收 peer 的地方都接受手机号，形状是唯一
+  能挡住它的东西。
+- 写入层面：`contacts.addContact` 有一个「把本账号号码分享给这个联系人」的开关，
+  `src/contacts.ts` 固定传 `false`，且**不把它暴露成参数**，所以没有调用方能打开它。
+- 读取层面：通讯录只读名字、username 与 id，从不读号码。
+
+修改这一处的测试是 `tests/contacts.test.ts` 里的「writing a contact never shares this
+account's phone number」；它断言的是**显式传了 `false`**，而不是「没传」——后者会让决定权落回
+库的默认值。
+
 ## 读群与未读总结
 
 适配器只投递准入规则放行的消息；**读整个群**是另一条路径，走 `scripts/tg.mjs`（在已安装的
@@ -361,6 +392,8 @@ node scripts\tg.mjs mark-read --chat -1001234567890 --id 102 --send   # 真正�
   不替代你自己的判断。
 - **群管默认先问人**。禁言、踢人、改群设置需要人确认；依据不足的判断（疑似小号、疑似自动点赞、
   作弊群数量低、单次举报）只报告不执行——误封一个正常人比漏封一个坏人更糟。
+- **手机号码既不读也不分享**。`telegram_contacts` / `telegram_block` 拒绝以 `+` 开头的号码，
+  写入联系人时固定 `sharePhone: false` 且不暴露该参数，通讯录只读名字、username 与 id。
 - **发消息会把该会话标为已读**，未读计数归零。想保留未读心态，就别让 agent 在那个群里开口。
 
 发现安全问题请开 issue，不要贴真实 grant、会话串或 `api_hash`。
