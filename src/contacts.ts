@@ -7,6 +7,7 @@
  * @module dsh-im-telegram-userbot/contacts
  */
 
+import { User } from '@mtcute/core'
 import type { TelegramClient } from '@mtcute/core/client.js'
 
 import { withAuthorizedClient } from './authorized-client.ts'
@@ -24,6 +25,67 @@ export interface ContactEntry {
   /** Whether the account blocked this person. */
   blocked: boolean
 }
+
+/** One person on the account's block list. */
+export interface BlockedPerson {
+  /** Telegram's numeric user id. */
+  id: string
+  /** Display name as Telegram holds it. */
+  title: string
+  /** Username without `@`, empty when the person has none. */
+  username: string
+}
+
+/**
+ * List the people this account blocked.
+ *
+ * The block list is read directly rather than derived from the address book: a blocked person is
+ * usually somebody the account never added, so filtering contacts would report an empty list for
+ * an account that blocked dozens of people.
+ *
+ * @param ctx - plugin context providing `credentials`.
+ * @param config - row configuration, for the application credentials.
+ * @param account - Telegram user id as a decimal string.
+ * @param logger - logger the MTProto client reports through.
+ * @returns the blocked people, by display name.
+ * @throws Error when the account is not authorized or Telegram refuses the read.
+ */
+export async function listBlocked(
+  ctx: ServiceContext | undefined,
+  config: CredentialConfig,
+  account: string,
+  logger: LeveledLogger,
+): Promise<BlockedPerson[]> {
+  return withAuthorizedClient(ctx, config, account, logger, async client => {
+    const people: BlockedPerson[] = []
+    const seen = new Set<string>()
+    let offset = 0
+    for (;;) {
+      // `contacts.getBlocked` is not one of the client's high-level reads, so it is asked for
+      // directly; the page carries the blocked peers beside the `users` its ids refer to.
+      const page = await client.call({
+        _: 'contacts.getBlocked',
+        offset,
+        limit: BLOCK_PAGE,
+      } as never) as unknown as { users?: unknown[], count?: number }
+      const users = page.users ?? []
+      for (const raw of users) {
+        const user = new User(raw as never)
+        const id = String(user.id)
+        if (seen.has(id)) continue
+        seen.add(id)
+        people.push({ id, title: user.displayName, username: user.username ?? '' })
+      }
+      if (users.length < BLOCK_PAGE) break
+      offset += users.length
+      if (page.count !== undefined && people.length >= page.count) break
+    }
+    return people.sort((left, right) => left.title.localeCompare(right.title))
+  })
+}
+
+/** Largest block-list page asked for at once. */
+const BLOCK_PAGE = 100
 
 /** How one contact is addressed: an id or a username, never a phone number. */
 export interface ContactTarget {

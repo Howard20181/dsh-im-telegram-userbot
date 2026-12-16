@@ -10,7 +10,7 @@ import { recordingLogger } from './route-harness.ts'
 
 // The client factory has to be in place before the contact module resolves its import of it.
 installFakeAuthorizedClient()
-const { listContacts, removeContacts, saveContact, setBlocked } = await import('../lib/contacts.js')
+const { listBlocked, listContacts, removeContacts, saveContact, setBlocked } = await import('../lib/contacts.js')
 
 /** The account every write runs as. */
 const ACCOUNT = '4242'
@@ -65,7 +65,7 @@ function install(people: { id: number, firstName?: string, username?: string }[]
     },
     async call(request) {
       recorded.calls.push(request)
-      return { users: blocked.map(id => ({ id })) }
+      return { users: blocked.map(id => rawUser(id, { firstName: `Blocked${id}` })) }
     },
   })
   return recorded
@@ -94,6 +94,35 @@ test('an unreadable block list still answers the address book, every row unmarke
   })
   const contacts = await listContacts(undefined, CONFIG, ACCOUNT, logger)
   assert.deepEqual(contacts.map(contact => contact.blocked), [false])
+})
+
+test('the block list is read from the block list itself, not from the address book', async () => {
+  // The people this account blocked were never added as contacts, which is the usual case: a list
+  // that filtered the address book would answer nothing while the client shows dozens blocked.
+  install([], [11, 22])
+  const blocked = await listBlocked(undefined, CONFIG, ACCOUNT, logger)
+  assert.deepEqual(blocked.map(person => person.id).sort(), ['11', '22'])
+  assert.deepEqual(blocked.map(person => person.title).sort(), ['Blocked11', 'Blocked22'])
+})
+
+test('the block list pages until Telegram has no more to give', async () => {
+  const pageSize = 100
+  const pages: unknown[][] = [
+    Array.from({ length: pageSize }, (_, index) => rawUser(index + 1, { firstName: `A${index + 1}` })),
+    Array.from({ length: 5 }, (_, index) => rawUser(pageSize + index + 1, { firstName: `B${index + 1}` })),
+  ]
+  let call = 0
+  useClient({
+    async getContacts() { return [] },
+    async call() {
+      const users = pages[call] ?? []
+      call += 1
+      return { users }
+    },
+  })
+  const blocked = await listBlocked(undefined, CONFIG, ACCOUNT, logger)
+  assert.equal(blocked.length, 105)
+  assert.equal(call, 2)
 })
 
 test('writing a contact never shares this account\'s phone number', async () => {

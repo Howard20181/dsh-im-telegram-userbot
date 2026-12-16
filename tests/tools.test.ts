@@ -161,11 +161,22 @@ test('an empty address book says so instead of answering nothing', async () => {
 
 test('the block list marks who is blocked', async () => {
   useClient({
-    async getContacts() { return [new User(rawUser(1, { firstName: 'Ann' }))] },
-    async call() { return { users: [{ id: 1 }] } },
+   async getContacts() { return [new User(rawUser(1, { firstName: 'Ann' }))] },
+    async call() { return { users: [rawUser(1, { firstName: 'Ann' })] } },
   })
   const { tools } = mount()
   assert.match(await tools.get('telegram_block')!.execute({ action: 'list' }), /Ann/)
+})
+
+test('a blocked person who is not in the address book is still listed', async () => {
+  useClient({
+    async getContacts() { return [] },
+    async call() { return { users: [rawUser(5, { firstName: 'Stranger' })] } },
+  })
+  const { tools } = mount()
+  const answer = await tools.get('telegram_block')!.execute({ action: 'list' })
+  assert.match(answer, /Stranger/)
+  assert.doesNotMatch(answer, /没有拉黑/)
 })
 
 test('each tool renders its answer as text', () => {

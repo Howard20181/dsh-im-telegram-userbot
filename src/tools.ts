@@ -13,6 +13,7 @@
  */
 
 import {
+  listBlocked,
   listContacts,
   removeContacts,
   saveContact,
@@ -168,8 +169,7 @@ export function registerTelegramTools(deps: ToolDeps): void {
       const id = await account()
       switch (args.action) {
         case 'list': {
-          const contacts = await listContacts(ctx, deps.config(), id, deps.logger)
-          const blocked = contacts.filter(contact => contact.blocked)
+          const blocked = await listBlocked(ctx, deps.config(), id, deps.logger)
           if (blocked.length === 0) return '没有拉黑任何人。'
           return blocked.map(personLine).join('\n')
         }
