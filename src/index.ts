@@ -27,6 +27,7 @@ import { selectAccount } from './selection.ts'
 import { registerSettingsRoutes, SETTINGS_SEARCH_PATH, SETTINGS_STATE_PATH, type SettingsContext } from './settings-route.ts'
 import { renderSettingsPage } from './settings-page.ts'
 import { registerTelegramTools } from './tools.ts'
+import { registerTelegramActionTools } from './telegram-tools.ts'
 import { sessionStringFromGrant } from './session-string.ts'
 
 export { Config } from './config.ts'
@@ -159,6 +160,7 @@ export async function apply(ctx: Context, config: RowConfig): Promise<void> {
   // The contact and block tools answer with a readable refusal before a sign-in rather than
   // disappearing, so a model that has them described is never left guessing why they are absent.
   registerTelegramTools({ ctx, config: () => resolved.config, authorize, logger })
+  registerTelegramActionTools({ ctx, config: () => resolved.config, authorize, logger })
   registerAccount({ ctx, config: resolved, logger, login })
 
   const api = await resolveApiCredentials(ctx, resolved).catch(error => {

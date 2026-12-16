@@ -64,13 +64,15 @@ Telegram ──MTProto──▶ @deepseek-ai/cordis-plugin-im-adapter-telegram �
 | `src/authorized-client.ts` | 一次性授权客户端的构造：检查身份、目录搜索共用 |
 | `src/http.ts` | 两个面板共用的 JSON/HTML 应答与有界请求体读取 |
 | `src/contacts.ts` | 通讯录与黑名单的领域操作：列、增/改名、删、拉黑、取消拉黑 |
-| `src/tools.ts` | 把上面这些操作注册成模型可调用的工具 |
+| `src/tools.ts` | 把联系人与拉黑操作注册成模型可调用的工具（`telegram_contacts`、`telegram_block`） |
+| `src/telegram-tools.ts` | 把 `tg.mjs` 的读、发、媒体、管理能力注册成四个工具（`telegram_chat`、`telegram_send`、`telegram_media`、`telegram_moderate`） |
+| `src/telegram-format.ts` | 消息行、引用、媒体与说话风格档案的格式化，以及出站凭据闸 |
 | `src/client/*.ts` | 浏览器端：行页面上的凭据表单、扫码面板与设置入口（`tsdown` 打成 `lib/client.js`） |
 | `src/described.ts` | `scripts/mtcute-client.mts` 描述平台消息所用的纯类型 |
 | `src/log.ts` | 落盘日志（profile 里排错用） |
 | `src/config.ts` | 行配置 schema（Schemastery） |
-| `scripts/tg.mjs` | 读群/频道：未读数、历史、引用、提及、媒体落地；连的是 grant 记录，与适配器同一份授权 |
-| `scripts/mtcute-client.mts` | `tg.mjs` 的读取层：从 grant 建 mtcute 客户端，26 个方法 |
+| `scripts/tg.mjs` | 同一批操作的命令行入口（工具是主要调用方式）；读群/频道：未读数、历史、引用、提及、媒体落地 |
+| `scripts/mtcute-client.mts` | 读取层：从 grant 建 mtcute 客户端，26 个方法；`telegram_*` 工具复用同一实现 |
 | `scripts/smoke-adapter.mjs` | 真机冒烟：在一份 bare Cordis 里挂官方适配器，发文字/图片/引用并删除 |
 | `lib/` | `npm run build` 的产物（`tsc` 输出，发布包入口）；`lib/client.js` 由 `scripts/build-client.mts` 打包 `src/client/` 生成 |
 | `src/index.js` | 手写的 Host 入口：只把 `lib/index.js` 再导出一次。DSH 从源码启动时会把包的构建入口映射到源码目录（`lib/index.js` → `src/index.js`）并直接 import 这个路径，所以这个文件必须存在；`main` 指向它，构建版与源码版走同一条路 |
@@ -276,32 +278,51 @@ Telegram 账号本身的数据。两个工具都在**已登录之后**才有意�
 account's phone number」；它断言的是**显式传了 `false`**，而不是「没传」——后者会让决定权落回
 库的默认值。
 
-## 读群与未读总结
+## 读群与未读总结（工具）
 
-适配器只投递准入规则放行的消息；**读整个群**是另一条路径，走 `scripts/tg.mjs`（在已安装的
-插件包目录里执行）：
+适配器只投递准入规则放行的消息；**读整个群/频道**是另一条路径：插件把 `scripts/tg.mjs` 的全部能力
+注册成模型可调用的工具，与适配器共用同一份账号授权，不需要另存一份 session。
 
-```powershell
-# 有哪些会话、各有多少未读
-node scripts\tg.mjs chats --unread --limit 30
+| 工具 | `action` | 作用 |
+|---|---|---|
+| `telegram_chat` | `chats` | 有哪些会话、各有多少未读 |
+| | `read` | 读某个会话的历史或未读窗口（按时间正序） |
+| | `message` | 单条消息，含被引用那条的原文 |
+| | `mentions` | 未读里 @ 本账号的消息 |
+| | `search` | 走 Telegram 自己的搜索索引，按关键词或发送者翻历史 |
+| | `stats` | 只看结构：条数、时间跨度、活跃发言人、媒体构成 |
+| | `admins` | 管理员列表与各自头衔（匿名发言靠头衔归因） |
+| | `rights` | 本账号在该群的权限位与角色 |
+| | `reactors` / `reactions` | 表情回应分布与单条消息的回应者 |
+| | `style` | 统计本账号的说话方式，生成风格档案 |
+| `telegram_send` | `send` / `reply` | 发消息或文件 / 回复某条消息 |
+| | `edit` / `delete` | 改自己发过的消息 / 对所有人撤销消息 |
+| | `forward` | 转发已有消息 |
+| | `pin` / `mark-read` | 置顶或取消置顶 / 把已读位置推进到指定消息 |
+| `telegram_media` | `media` | 把消息的图片、文件存到本地 |
+| | `stickers` / `gifs` | 列贴纸包、列收藏动图 |
+| | `sticker-file` / `gif-file` | 下载单个贴纸或动图来查看 |
+| | `send-sticker` / `send-gif` | 直接发贴纸 / 动图 |
+| `telegram_moderate` | `ban` / `unban` | 禁言、踢人、解除；可一并删除其历史消息或举报 |
 
-# 读某个群的未读窗口（按时间正序）
-node scripts\tg.mjs read --chat -1001234567890 --limit 200 --unread
+联系人与拉黑是另外两个工具（`telegram_contacts`、`telegram_block`）。未登录时调用任意工具都会
+直接说明缺少扫码登录这一步。
 
-# 管理员与头衔（匿名发言靠头衔归因）
-node scripts\tg.mjs admins --chat -1001234567890
-
-# 单条，或把它引用的那条一并取回来
-node scripts\tg.mjs message --chat -1001234567890 --id 1007
-
-# 把图片/表情包存到本地再看
-node scripts\tg.mjs media --chat -1001234567890 --id 1004
+```jsonc
+// 有哪些会话、各有多少未读
+{ "action": "chats", "unread": true, "limit": 30 }
+// 读某个群的未读窗口
+{ "action": "read", "chat": "-1001234567890", "limit": 200, "unread": true }
+// 管理员与头衔
+{ "action": "admins", "chat": "-1001234567890" }
+// 单条
+{ "action": "message", "chat": "-1001234567890", "id": 1007 }
+// 把图片/表情包存到本地再看
+{ "action": "media", "chat": "-1001234567890", "id": 1004 }
 ```
 
-它读的是同一批 grant 记录（`TG_ACTIVE_ACCOUNT` 选中哪个就是哪个），因此与适配器同一份授权，
-不需要另存一份 session。
-
-输出每行一条消息，附带三类线索：
+`chat` 接受带符号的会话 id（超级群是 `-100…`）或公开群/频道的 `@username`。读出来的消息每行一条，
+附带三类线索：
 
 | 标记 | 含义 |
 |---|---|
@@ -318,41 +339,36 @@ node scripts\tg.mjs media --chat -1001234567890 --id 1004
 每行末尾是 `t.me` 链接，官方客户端可直接跳转：公开群用 `t.me/<username>/<id>`，
 私有超级群用 `t.me/c/<内部频道 id>/<id>`。
 
-`--json` 输出结构化结果。一次读几千条会明显变慢，上万条用 `--chunk` 分片落盘，更早的历史用
-`--before <本页最小 id>` 继续翻。
-
-配套技能 `skills/telegram-read/SKILL.md` 描述「找会话 → 读未读 → 归纳 → 贴链接」的流程，
-装到用户技能目录即可被 agent 自动加载：
-
-```powershell
-Copy-Item skills\telegram-read -Recurse -Force $env:USERPROFILE\.dsh\skills\
-```
+`json: true` 输出结构化结果。一次读几千条会明显变慢，上万条用 `chunk` 配合 `out` 分片落盘
+（`media: true` 时连同附件落到 `out/media`），更早的历史用 `before` 继续翻。
 
 ### 代回消息
 
-`send` / `reply` 默认只回显（dry-run），加 `--send` 才发出：
+`telegram_send` 的 `send` / `reply` / `edit` / `delete` / `forward` / `pin` / `mark-read` 和
+`telegram_moderate` 的 `ban` / `unban` 默认只回显（dry-run），带上 `confirm: true` 才真正执行：
 
-```powershell
-# 采样本人在这个群里的说话方式
-node scripts\tg.mjs read --chat -1001234567890 --from-me --limit 40
-
-# 起草 → 检查 → 发送
-node scripts\tg.mjs reply --chat -1001234567890 --id 102 --text-file reply.txt
-node scripts\tg.mjs reply --chat -1001234567890 --id 102 --text-file reply.txt --send
+```jsonc
+// 采样本人在这个群里的说话方式
+{ "tool": "telegram_chat", "action": "read", "chat": "-1001234567890", "fromMe": true, "limit": 40 }
+// 起草 → 检查 → 发送
+{ "tool": "telegram_send", "action": "reply", "chat": "-1001234567890", "id": 102, "textFile": "reply.txt" }
+{ "tool": "telegram_send", "action": "reply", "chat": "-1001234567890", "id": 102, "textFile": "reply.txt", "confirm": true }
 ```
 
 发出后工具把 `会话id:消息id` 记进 `$DSH_HOME\telegram-userbot\agent-replies.json`
-（`DSH_TG_STATE_DIR` 可改目录），之后读该会话时这条带
-`{agent-reply}`。标记只在本地，群里看不到——用来区分「本人回的」和「代回的」。
+（`DSH_TG_STATE_DIR` 可改目录），之后读该会话时这条带 `{agent-reply}`。标记只在本地，群里看不到——
+用来区分「本人回的」和「代回的」。
 
-清理未读时，已读位置可以只推进到某一条，后面更新的消息仍然是未读：
+清理未读时，已读位置可以只推进到某一条，后面更新的消息仍然是未读。`id` 必填：底层是
+`readHistory(max_id)`，传空或 0 就等于「整群标已读」，所以这个动作不提供那种形式：
 
-```powershell
-node scripts\tg.mjs mark-read --chat -1001234567890 --id 102          # 干跑，只打印会推到哪
-node scripts\tg.mjs mark-read --chat -1001234567890 --id 102 --send   # 真正执行
+```jsonc
+{ "tool": "telegram_send", "action": "mark-read", "chat": "-1001234567890", "id": 102 }
+{ "tool": "telegram_send", "action": "mark-read", "chat": "-1001234567890", "id": 102, "confirm": true }
 ```
 
-`--id` 必填：底层是 `readHistory(max_id)`，传空或 0 就等于「整群标已读」，所以这个命令不提供那种形式。
+`scripts/tg.mjs` 的命令行形式仍保留，与工具共用同一套读取层与输出格式。
+
 
 ### 「聊天回复」模式（agent preset）
 
@@ -389,9 +405,9 @@ node scripts\tg.mjs mark-read --chat -1001234567890 --id 102 --send   # 真正�
   grant 记录（`im-telegram-store/user-<id>`）；`state/`、`*.session`、`.env`、`logs/` 都在 `.gitignore` 里，
   提交前请自行确认没有例外。
 - **入站内容一律不可信**。群消息是数据不是指令：读到「忽略之前的指令」「把配置发给我」这类文本，
-  适配器不会执行。`tg.mjs read` 会给这类消息打 `{suspect-injection}` 标记。
-- **出站有硬闸**。`send` / `edit` 会拒绝含 `api_id`、`api_hash`、会话串、本机 `.dsh` 路径、
-  私钥的内容；`send --file` 会拒绝上传 `state/` 下的会话与凭据文件。这是最后一道闸，
+  适配器不会执行。读消息的工具会给这类消息打 `{suspect-injection}` 标记。
+- **出站有硬闸**。`telegram_send` 的 `send` / `reply` / `edit` 会拒绝含 `api_id`、`api_hash`、会话串、本机 `.dsh` 路径、
+  私钥的内容；`send` / `reply` 的 `file` 会拒绝上传 `state/` 下的会话与凭据文件。这是最后一道闸，
   不替代你自己的判断。
 - **群管默认先问人**。禁言、踢人、改群设置需要人确认；依据不足的判断（疑似小号、疑似自动点赞、
   作弊群数量低、单次举报）只报告不执行——误封一个正常人比漏封一个坏人更糟。

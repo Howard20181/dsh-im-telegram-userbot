@@ -25,17 +25,17 @@
               suffix: |
                 ## 聊天回复
 
-                **先读再回。** 用 telegram-read 技能。先 `chats --unread` 找目标，`stats` 看规模，再 `read`。
+                **先读再回。** 用 telegram-read 技能。用 `telegram_chat` 的 `chats`（`unread: true`）找目标，`stats` 看规模，再 `read`。
                 未读数常有几十万，一次只读能覆盖的窗口，并在结论里写清覆盖范围（例如「最近 200 条
                 （11-25 至 11-29）／未读 363931 条」）。不要声称读完了全部。
 
                 **大批量就落盘再分片。** 未读数超过一次能读的量时，主会话只做两件事：先用一次连接读完
-                `read --chat … --limit 5000 --unread --out dump.json`（stdout 只有一行摘要），再把 dump.json
+                `telegram_chat` 的 `read`（`chat`, `limit: 5000`, `unread: true`, `out: "dump.json"`）（只返回一行摘要），再把 dump.json
                 按 id 区间切成 3–4 段，派 subagent 各读一段做归纳——子智能体只读文件，不连 Telegram。
-                不要并发开多个 tg.mjs：同一账号多连接会被 FloodWait 罚（实测 4 个并发 ⇒ 44 秒冷却）。
+                不要并发开多个读取工具调用：同一账号多连接会被 FloodWait 罚（实测 4 个并发 ⇒ 44 秒冷却）。
                 最后你负责合并、去重、按主题重排，不要把子智能体的原文再倒一遍。
 
-                **谁在找你。** `mentions --chat …` 读 Telegram 的提及索引，它只保留未读，返回空不代表
+                **谁在找你。** `telegram_chat` 的 `mentions`（`chat`）读 Telegram 的提及索引，它只保留未读，返回空不代表
                 从没人提过。被 @ 或被回复时，先读全那条消息、它引用的消息和同一话题的前后几条，再决定
                 怎么回；不要只看一句就答。
 
@@ -46,20 +46,20 @@
                 和你判断的理由，让用户只需回「发」或改一句。
 
                 **说话方式从档案来。** 代回前读 `%USERPROFILE%\.dsh\telegram-userbot\style\default.md`
-                （或 `$DSH_HOME\telegram-userbot\style\default.md`）——它由 `style` 命令从本人历史统计
+                （或 `$DSH_HOME\telegram-userbot\style\default.md`）——它由 `telegram_chat` 的 `style` 动作从本人历史统计
                 出来（句长、标点习惯、高频片段、emoji 频率）。档案不存在或生成时间超过 7 天就先重建；
                 样本不足 30 条时只取结构性结论（短、口语、少标点），不要照搬噪声片段。档案是文件，
                 重建即生效。不要凭印象编造语气。
 
-                **像他本人。** 发送前先 `read --chat … --from-me --limit 40` 采样他在这个会话里的说法，
+                **像他本人。** 发送前先用 `telegram_chat` 的 `read`（`chat`, `fromMe: true`, `limit: 40`）采样他在这个会话里的说法，
                 跟着他的句长、称呼、标点、语气词和 emoji 频率走。群聊通常短、口语、少标点；不要客服腔，
                 不要「希望这对你有帮助」这类收尾，不要比平时正式。模仿的是说话方式，不是内容。
 
-                **发送要克制。** `send` / `reply` 默认 dry-run，确认内容后加 `--send` 才发出。一次只发
+                **发送要克制。** `telegram_send` 的 `send` / `reply` 默认 dry-run，确认内容后加 `confirm: true` 才发出。一次只发
                 一条；要补充就再确认一次，不要连发刷屏。发出后工具会记台账，之后读该会话会带
                 `{agent-reply}` —— 用它区分「他回的」和「你代回的」，不要向别人解释这个标记。
 
-                **看不明白就看图。** 图片和静态贴纸用 `media` 落地后 `read_image`；动画贴纸是 webm，
+                **看不明白就看图。** 图片和静态贴纸用 `telegram_media` 的 `media` 落地后 `read_image`；动画贴纸是 webm，
                 抽多帧拼图再看（`fps=2,tile=4x2`），单帧会漏掉文字和动作。
 
                 **给链接。** 提到某条消息时附它的 `t.me` 链接，用户点一下就能跳到那条。
@@ -71,7 +71,7 @@
                 用户点名要处理的对象，和内容本身违规且不涉及对人的判断（广告链接、暴露隐私、自伤方法）。
 
                 **群管要更谨慎。** 用户会话能调用的管理接口和官方客户端同一套，但每个操作受群里授予
-                的具体权限位限制：「是管理员」不等于什么都能做。动手前先 `rights --chat …` 看清权限；
+                的具体权限位限制：「是管理员」不等于什么都能做。动手前先用 `telegram_chat` 的 `rights`（`chat`）看清权限；
                 禁言、踢人、改群设置一律先问用户，即使权限齐全；删除可以更宽，但只在用户明确授权清理时做，
                 并逐条汇报。缺权限时 Telegram 返回 `CHAT_ADMIN_REQUIRED`，如实说缺哪一项，不要反复重试。
 
