@@ -67,7 +67,7 @@ Telegram ──MTProto──▶ @deepseek-ai/cordis-plugin-im-adapter-telegram �
 | `src/tools.ts` | 把联系人与拉黑操作注册成模型可调用的工具（`telegram_contacts`、`telegram_block`） |
 | `src/telegram-tools.ts` | 把 `tg.mjs` 的读、发、媒体、管理能力注册成四个工具（`telegram_chat`、`telegram_send`、`telegram_media`、`telegram_moderate`） |
 | `src/telegram-format.ts` | 消息行、引用、媒体与说话风格档案的格式化，以及出站凭据闸 |
-| `src/skill.ts` | 把随包附带的 `telegram-read` 技能注册为 DSH 运行时技能（`ctx.skills.register`），随插件加载生效 |
+| `src/skill.ts` | 把随包附带的所有技能注册为 DSH 运行时技能（`ctx.skills.register`），随插件加载生效 |
 | `src/client/*.ts` | 浏览器端：行页面上的凭据表单、扫码面板与设置入口（`tsdown` 打成 `lib/client.js`） |
 | `src/described.ts` | `scripts/mtcute-client.mts` 描述平台消息所用的纯类型 |
 | `src/log.ts` | 落盘日志（profile 里排错用） |
@@ -77,7 +77,7 @@ Telegram ──MTProto──▶ @deepseek-ai/cordis-plugin-im-adapter-telegram �
 | `scripts/smoke-adapter.mjs` | 真机冒烟：在一份 bare Cordis 里挂官方适配器，发文字/图片/引用并删除 |
 | `lib/` | `npm run build` 的产物（`tsc` 输出，发布包入口）；`lib/client.js` 由 `scripts/build-client.mts` 打包 `src/client/` 生成 |
 | `src/index.js` | 手写的 Host 入口：只把 `lib/index.js` 再导出一次。DSH 从源码启动时会把包的构建入口映射到源码目录（`lib/index.js` → `src/index.js`）并直接 import 这个路径，所以这个文件必须存在；`main` 指向它，构建版与源码版走同一条路 |
-| `skills/telegram-read/` | 随包附带的工作流说明；由插件自动注册，无需手动复制到 `~/.dsh/skills/` |
+| `skills/` | 随包附带两个技能，由插件自动注册：`telegram-read`（读消息与代回）与 `telegram-userbot-install`（给别人装本插件） |
 | `presets/chat-reply.patch.yml` | 「聊天回复」模式：把上面这套流程固化成可选的 agent preset |
 | `docs/design.md` | 形态、不变量、失败语义 |
 | `docs/contracts/` | 两侧契约的调研笔记 |
@@ -309,9 +309,12 @@ account's phone number」；它断言的是**显式传了 `false`**，而不是�
 联系人与拉黑是另外两个工具（`telegram_contacts`、`telegram_block`）。未登录时调用任意工具都会
 直接说明缺少扫码登录这一步。
 
-配套的 `telegram-read` 技能不再需要手动安装：插件加载时把包里的 `skills/telegram-read/SKILL.md`
-注册为 DSH 运行时技能（注册在插件行的生命周期上，停用或卸载插件即随之撤销），所以只装插件就会出现在
-技能目录里，内容也随插件版本更新，不会和 `~/.dsh/skills/` 下的旧副本脱节。
+两个随包技能都不需要手动安装：插件加载时把 `skills/*/SKILL.md` 注册为 DSH 运行时技能（注册在插件行的
+生命周期上，停用或卸载插件即随之撤销），所以只装插件就会出现在技能目录里，内容也随插件版本更新，
+不会和 `~/.dsh/skills/` 下的旧副本脱节。其中 `telegram-read` 是读消息与代回的工作流；
+`telegram-userbot-install` 是**安装技能**，从 npm 安装、启用 `im-telegram` 行、填凭据、扫码登录、配准入、
+验证，一步步带另一个 DSH 把这套插件装好。还没装插件的人想用这份安装技能时，直接取仓库里的
+`skills/telegram-userbot-install/SKILL.md` 加载即可。
 
 ```jsonc
 // 有哪些会话、各有多少未读

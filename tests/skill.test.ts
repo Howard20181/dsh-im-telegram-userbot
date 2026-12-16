@@ -4,19 +4,34 @@ import { test } from 'node:test'
 
 import { recordingLogger } from './route-harness.ts'
 
-const { parseBundledSkill, registerBundledSkill } = await import('../lib/skill.js')
+const { bundledSkillFiles, parseBundledSkill, registerBundledSkills } = await import('../lib/skill.js')
 
-/** The skill file as it ships in the package. */
-const SKILL_TEXT = readFileSync(new URL('../skills/telegram-read/SKILL.md', import.meta.url), 'utf8')
+/** One bundled skill file. */
+function read(name: string): string {
+  return readFileSync(new URL(`../skills/${name}/SKILL.md`, import.meta.url), 'utf8')
+}
 
-test('the bundled skill parses into a runtime definition with its body', () => {
-  const skill = parseBundledSkill(SKILL_TEXT)
-  assert.equal(skill.name, 'telegram-read')
-  assert.match(skill.description, /Telegram/)
-  assert.equal(skill.source, 'bundled')
-  assert.doesNotMatch(skill.content, /^---/)
-  assert.match(skill.content, /telegram_chat/)
-  assert.doesNotMatch(skill.content, /命令固定为 `node \$tg/)
+test('both bundled skills parse into runtime definitions with their bodies', () => {
+  const readSkill = parseBundledSkill(read('telegram-read'))
+  assert.equal(readSkill.name, 'telegram-read')
+  assert.match(readSkill.description, /Telegram/)
+  assert.equal(readSkill.source, 'bundled')
+  assert.doesNotMatch(readSkill.content, /^---/)
+  assert.match(readSkill.content, /telegram_chat/)
+  assert.doesNotMatch(readSkill.content, /命令固定为 `node \$tg/)
+
+  const install = parseBundledSkill(read('telegram-userbot-install'))
+  assert.equal(install.name, 'telegram-userbot-install')
+  assert.equal(install.source, 'bundled')
+  assert.match(install.description, /安装/)
+  assert.match(install.content, /dsh-im-telegram-userbot@0\.31\.0/)
+  assert.match(install.content, /include:im-telegram/)
+  assert.match(install.content, /api_id/)
+})
+
+test('bundledSkillFiles names every shipped skill', () => {
+  const names = bundledSkillFiles().map(path => path.replace(/\\/g, '/').split('/').at(-2))
+  assert.deepEqual(names.sort(), ['telegram-read', 'telegram-userbot-install'])
 })
 
 test('frontmatter missing required fields is refused', () => {
@@ -25,35 +40,56 @@ test('frontmatter missing required fields is refused', () => {
   assert.throws(() => parseBundledSkill('---\nname: x\ndescription: d\n---\n\n'), /正文/)
 })
 
-test('the registration reaches a mounted skill registry and is released with the row', () => {
-  const registered: Array<{ name: string, description: string, source: string }> = []
-  const disposers: Array<() => unknown> = []
+test('every bundled skill reaches a mounted registry and is released with the row', async () => {
+  const registered: Array<{ name: string, source: string }> = []
+  const effects: Array<() => unknown> = []
   const warnings: string[] = []
   const registry = {
     register(skill: { name: string, description: string, source: string }) {
-      registered.push({ name: skill.name, description: skill.description, source: skill.source })
-      return () => { registered.pop() }
+      registered.push({ name: skill.name, source: skill.source })
+      return () => {
+        const index = registered.findIndex(item => item.name === skill.name)
+        if (index >= 0) registered.splice(index, 1)
+      }
     },
   }
-  registerBundledSkill({
+  registerBundledSkills({
     get: (name: string) => (name === 'skills' ? registry : undefined),
-    effect: (dispose: () => unknown) => { disposers.push(dispose); return dispose },
+    effect: (execute: () => () => void) => { const cleanup = execute(); effects.push(cleanup); return cleanup },
   } as never, recordingLogger(warnings))
-  assert.equal(registered.length, 1)
-  assert.equal(registered[0]?.name, 'telegram-read')
-  assert.equal(registered[0]?.source, 'bundled')
+  // Registration waits one macrotask so a hot reload's old instance can release its names first.
+  await new Promise(resolveWait => setTimeout(resolveWait, 120))
+  assert.deepEqual(registered.map(skill => skill.name).sort(), ['telegram-read', 'telegram-userbot-install'])
+  assert.ok(registered.every(skill => skill.source === 'bundled'))
   assert.equal(warnings.length, 0)
-  assert.equal(typeof disposers[0], 'function')
-  // The effect callback hands back the registry disposer; the host calls that on row stop.
-  const release = disposers[0]?.() as (() => void) | undefined
-  release?.()
+  assert.equal(effects.length, 1)
+  // The effect callback is what the host calls on row stop; it releases every registration.
+  effects[0]?.()
   assert.equal(registered.length, 0)
+})
+
+test('a row stopped before the deferred registration never registers', async () => {
+  const registered: string[] = []
+  const effects: Array<() => unknown> = []
+  const registry = {
+    register(skill: { name: string }) {
+      registered.push(skill.name)
+      return () => {}
+    },
+  }
+  registerBundledSkills({
+    get: (name: string) => (name === 'skills' ? registry : undefined),
+    effect: (execute: () => () => void) => { const cleanup = execute(); effects.push(cleanup); return cleanup },
+  } as never, recordingLogger())
+  effects[0]?.()
+  await new Promise(resolveWait => setTimeout(resolveWait, 120))
+  assert.deepEqual(registered, [])
 })
 
 test('a profile without a skill registry warns instead of failing the row', () => {
   const warnings: string[] = []
   const effects: Array<() => unknown> = []
-  registerBundledSkill({
+  registerBundledSkills({
     get: () => undefined,
     effect: (dispose: () => unknown) => { effects.push(dispose); return dispose },
   } as never, recordingLogger(warnings))
