@@ -11,6 +11,7 @@ const STATE = await mkdtemp(join(tmpdir(), 'tg-tools-'))
 process.env.DSH_TG_STATE_DIR = STATE
 
 const { registerTelegramActionTools } = await import('../lib/telegram-tools.js')
+const { assertAttachmentFits, MAX_ATTACHMENT_BYTES } = await import('../lib/telegram-format.js')
 
 /** One tool a test captured. */
 interface CapturedTool {
@@ -380,4 +381,27 @@ test('the reply ledger is written for a sent text and read back into a later rea
   const reading = mount({ fake: makeReader({ messages: [message(77, { text: 'from the agent' })] }) })
   const answer = await reading.tools.get('telegram_chat')!.execute({ action: 'read', chat: '-1001234567890' })
   assert.match(answer, /agent-reply/)
+})
+
+test('an attachment over the download limit is refused, one at the limit is allowed', () => {
+  assert.doesNotThrow(() => assertAttachmentFits('附件', MAX_ATTACHMENT_BYTES))
+  assert.doesNotThrow(() => assertAttachmentFits('附件', undefined))
+  assert.throws(
+    () => assertAttachmentFits('附件', MAX_ATTACHMENT_BYTES + 1),
+    /附件过大（10 MB，上限 10 MB），已跳过下载/,
+  )
+})
+
+test('read with media skips oversized attachments and downloads the rest', async () => {
+  const fake = makeReader({ messages: [
+    message(1, { media: { kind: 'photo', size: 1024 } }),
+    message(2, { media: { kind: 'video', size: MAX_ATTACHMENT_BYTES + 1 } }),
+  ] })
+  const { tools } = mount({ fake })
+  const answer = await tools.get('telegram_chat')!.execute({
+    action: 'read', chat: '-1001234567890', out: join(STATE, 'chunk'), limit: 2, chunk: 10, media: true,
+  })
+  assert.match(answer, /total=2/)
+  const downloads = fake.state.calls.filter(([name]) => name === 'download')
+  assert.deepEqual(downloads.map(([, query]) => (query as { messageId: number }).messageId), [1])
 })

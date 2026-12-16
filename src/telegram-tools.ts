@@ -31,6 +31,7 @@ import {
   guessKind,
   guessMime,
   lineOf,
+  MAX_ATTACHMENT_BYTES,
   messageLink,
   readLedger,
   recordReply,
@@ -361,7 +362,7 @@ function chatTool(actions: Record<string, Action>): ToolRegistration {
       after: { type: 'integer', description: 'For read: read newer than this message id.' },
       chunk: { type: 'integer', description: 'For read: write parts of at most this many messages to files under out; useful for very long windows.' },
       out: { type: 'string', description: 'For read: a directory for chunk parts when chunk is set, otherwise a JSON file path; for style: Markdown output path.' },
-      media: { type: 'boolean', description: 'For read with chunk: also download media of the messages into out/media.' },
+      media: { type: 'boolean', description: 'For read with chunk: also download media of the messages into out/media. Attachments over 10 MB are skipped.' },
       all: { type: 'boolean', description: 'For style: sample this account\'s last chats instead of one chat.' },
       json: { type: 'boolean', description: 'Return structured JSON where the action supports it (chats, read without chunk, message, mentions, search, stats, admins, rights, reactors, reactions).' },
     },
@@ -755,6 +756,7 @@ async function readChunked(
     for (const message of messages) {
       const media = message.media
       if (media === null || media === undefined || media.kind === 'sticker') continue
+      if (typeof media.size === 'number' && media.size > MAX_ATTACHMENT_BYTES) continue
       try {
         const file = await guarded(() => reader.download({ chatId, messageId: message.id }))
         const given = typeof media.name === 'string' && media.name !== '' ? media.name.replace(/[^\w.-]+/g, '_') : ''
@@ -988,7 +990,7 @@ function buildSendActions(context: ActionContext): Record<string, Action> {
 function mediaTool(actions: Record<string, Action>): ToolRegistration {
   return {
     name: 'telegram_media',
-    description: 'Download or send Telegram media: save the media of one or more messages, list the account\'s sticker packs or saved GIFs, download one sticker or GIF to inspect it, or send a sticker/GIF. send-sticker and send-gif only preview unless confirm is true.',
+    description: 'Download or send Telegram media: save the media of one or more messages, list the account\'s sticker packs or saved GIFs, download one sticker or GIF to inspect it, or send a sticker/GIF. Attachments over 10 MB are skipped. send-sticker and send-gif only preview unless confirm is true.',
     parameters: {
       action: { type: 'string', required: true, enum: ['media', 'stickers', 'gifs', 'sticker-file', 'gif-file', 'send-sticker', 'send-gif'], description: 'What to do.' },
       chat: { type: 'string', description: 'For media/send-sticker/send-gif: chat id or @username.' },

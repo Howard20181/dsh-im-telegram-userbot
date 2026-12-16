@@ -79,6 +79,11 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 | `send-sticker` | `chat*` `set*` `index?` `confirm?` | 直接发贴纸（保持贴纸形态） |
 | `send-gif` | `chat*` `index?` `confirm?` | 直接发动图 |
 
+**10 MB 上限**：超过 10 MB 的附件不下载。`read` 带 `chunk`+`media: true` 时它会安静地跳过，
+分片里没有对应的 `media/` 文件；`telegram_media` 的 `media` / `sticker-file` / `gif-file` 会报
+「附件过大（… MB，上限 10 MB），已跳过下载」。消息行仍保留 `{media:...}` 类型和大小，需要内容时请用户到
+官方客户端查看，不要反复重试下载。
+
 ### `telegram_moderate`
 
 | `action` | 参数 | 用途 |

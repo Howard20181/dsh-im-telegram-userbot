@@ -350,6 +350,10 @@ account's phone number」；它断言的是**显式传了 `false`**，而不是�
 `json: true` 输出结构化结果。一次读几千条会明显变慢，上万条用 `chunk` 配合 `out` 分片落盘
 （`media: true` 时连同附件落到 `out/media`），更早的历史用 `before` 继续翻。
 
+下载附件有 **10 MB** 上限（与 DSH IM 的 `media.maxBytes` 默认值一致）：超过的附件在取字节前被跳过，
+`telegram_chat read` 的分片里不生成它的 `media/` 文件，`telegram_media media` / `sticker-file` / `gif-file`
+会报「附件过大（… MB，上限 10 MB），已跳过下载」。消息行仍保留媒体类型与大小标记，想查看内容请到官方客户端打开。
+
 ### 代回消息
 
 `telegram_send` 的 `send` / `reply` / `edit` / `delete` / `forward` / `pin` / `mark-read` 和

@@ -32,6 +32,7 @@ import type { DescribedEntity, DescribedMedia, DescribedMessage, DescribedSender
 import { parseCredentialRefs, resolveApiCredentialsForScript } from '../lib/credentials.js'
 import { STORAGE_LIMITS, GRANT_PREFIX, createStore, grantKey, userAccountId } from '../lib/grant.js'
 import { ACTIVE_ACCOUNT_REF } from '../lib/selection.js'
+import { assertAttachmentFits, MAX_ATTACHMENT_BYTES, PROBE_DOWNLOAD_LIMIT_BYTES } from '../lib/telegram-format.js'
 
 /** Messages one history request may ask the platform for. */
 const PAGE_LIMIT = 100
@@ -1239,7 +1240,13 @@ export class TelegramReader {
     const set = await this.client.getStickerSet(body.shortName)
     const info = set.stickers[body.index ?? 0]
     if (info === undefined) throw new Error(`贴纸包 ${body.shortName} 没有第 ${body.index ?? 0} 个贴纸`)
-    const data = Buffer.from(await this.client.downloadAsBuffer(info.sticker))
+    const advertised = safe(info.sticker, 'fileSize')
+    assertAttachmentFits('贴纸', typeof advertised === 'number' ? advertised : undefined)
+    const data = Buffer.from(await this.client.downloadAsBuffer(
+      info.sticker,
+      typeof advertised === 'number' ? undefined : { limit: PROBE_DOWNLOAD_LIMIT_BYTES },
+    ))
+    assertAttachmentFits('贴纸', data.length)
     if (data.length === 0) throw new Error(`第 ${body.index ?? 0} 个贴纸没有下载到内容`)
     return {
       data,
@@ -1261,7 +1268,13 @@ export class TelegramReader {
     const row = rows[index]
     if (row === undefined) throw new Error(`没有第 ${index} 个收藏动图`)
     const document = new Document(row)
-    const data = Buffer.from(await this.client.downloadAsBuffer(document))
+    const advertised = safe(document, 'fileSize')
+    assertAttachmentFits('动图', typeof advertised === 'number' ? advertised : undefined)
+    const data = Buffer.from(await this.client.downloadAsBuffer(
+      document,
+      typeof advertised === 'number' ? undefined : { limit: PROBE_DOWNLOAD_LIMIT_BYTES },
+    ))
+    assertAttachmentFits('动图', data.length)
     if (data.length === 0) throw new Error(`第 ${index} 个动图没有下载到内容`)
     return { data, mime: document.mimeType || 'video/mp4', name: `gif-${index}` }
   }
@@ -1281,7 +1294,13 @@ export class TelegramReader {
     const [message] = await this.client.getMessages(query.chatId, query.messageId)
     const media = message === undefined || message === null ? null : safe(message, 'media')
     if (media === null || media === undefined) throw new Error(`消息 ${query.messageId} 没有媒体`)
-    const data = Buffer.from(await this.client.downloadAsBuffer(media))
+    const advertised = safe(media, 'fileSize')
+    assertAttachmentFits(`消息 ${query.messageId} 的附件`, typeof advertised === 'number' ? advertised : undefined)
+    const data = Buffer.from(await this.client.downloadAsBuffer(
+      media,
+      typeof advertised === 'number' ? undefined : { limit: PROBE_DOWNLOAD_LIMIT_BYTES },
+    ))
+    assertAttachmentFits(`消息 ${query.messageId} 的附件`, data.length)
     if (data.length === 0) throw new Error(`消息 ${query.messageId} 的媒体为空`)
     // Telegram stores every photo as JPEG; mtcute's photo carries no MIME of its own.
     const mime = safe(media, 'type') === 'photo'

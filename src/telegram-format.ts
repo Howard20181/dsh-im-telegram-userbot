@@ -104,6 +104,30 @@ export function stateDir(): string {
     ?? join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'telegram-userbot')
 }
 
+/**
+ * Largest attachment this plugin downloads into memory, in bytes.
+ *
+ * Matches the IM host's own `media.maxBytes` default (10 MiB). Anything bigger is skipped before
+ * its bytes are fetched; a description of the message still carries its media kind and size.
+ */
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+
+/** A download limit mtcute accepts: a whole number of MiB, large enough to detect an over-limit file. */
+export const PROBE_DOWNLOAD_LIMIT_BYTES = Math.ceil((MAX_ATTACHMENT_BYTES + 1) / (1024 * 1024)) * 1024 * 1024
+
+/**
+ * Refuse one attachment whose advertised size is over the download limit.
+ *
+ * @param label - what is being downloaded, for the error message.
+ * @param size - the size the platform advertised, when known.
+ * @throws Error when the advertised size exceeds {@link MAX_ATTACHMENT_BYTES}.
+ */
+export function assertAttachmentFits(label: string, size: number | undefined): void {
+  if (size === undefined || size <= MAX_ATTACHMENT_BYTES) return
+  const mb = (bytes: number): string => `${Math.round((bytes / (1024 * 1024)) * 10) / 10} MB`
+  throw new Error(`${label}过大（${mb(size)}，上限 ${mb(MAX_ATTACHMENT_BYTES)}），已跳过下载`)
+}
+
 /** One line's UTC timestamp: `MM-DD HH:mm`. */
 export function stampOf(date: number | undefined): string {
   return new Date(date ?? 0).toISOString().slice(5, 16).replace('T', ' ')
