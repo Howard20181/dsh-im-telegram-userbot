@@ -327,9 +327,9 @@ account's phone number」；它断言的是**显式传了 `false`**，而不是�
 // 管理员与头衔
 { "action": "admins", "chat": "-1001234567890" }
 // 单条
-{ "action": "message", "chat": "-1001234567890", "id": 1007 }
+{ "action": "message", "chat": "-1001234567890", "id": 101 }
 // 把图片/表情包存到本地再看
-{ "action": "media", "chat": "-1001234567890", "id": 1004 }
+{ "action": "media", "chat": "-1001234567890", "id": 102 }
 ```
 
 `chat` 接受带符号的会话 id（超级群是 `-100…`）或公开群/频道的 `@username`；`read` / `search` / `stats`
@@ -340,7 +340,7 @@ account's phone number」；它断言的是**显式传了 `false`**，而不是�
 | 标记 | 含义 |
 |---|---|
 | `{media:sticker image/webp 49KB}` | 媒体类型、MIME、大小；静态贴纸是 webp 可直接看，动画是 webm 需抽帧 |
-| `{reply-to:#1005 "被引用的原文…"}` | 引用目标编号与原文；目标不在窗口内时单独取回，已删除则引号为空 |
+| `{reply-to:#101 "被引用的原文…"}` | 引用目标编号与原文；目标不在窗口内时单独取回，已删除则引号为空 |
 | `{mentions:@someone}` / `{mentions:用户名}` | `@` 文本提及与点击式提及 |
 
 发送者按身份归因：
@@ -470,7 +470,7 @@ node scripts\smoke-adapter.mjs --keep         # 真机冒烟（保留发出的�
 开发时要让 profile 跑最新代码，不必每次 `npm pack` 再装 tgz。把 profile 的依赖指到仓库目录：
 
 ```powershell
-# C:\Users\you\.dsh\profiles\desktop\package.json
+# C:\Users\<你的用户名>\.dsh\profiles\desktop\package.json
 "dsh-im-telegram-userbot": "file:C:/path/to/dsh-im-telegram-userbot"
 ```
 

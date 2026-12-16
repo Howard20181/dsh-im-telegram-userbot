@@ -18,7 +18,7 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 | `telegram_moderate` | 群管：禁言 / 踢人 / 解除（可附带清历史、举报） |
 | `telegram_contacts` / `telegram_block` | 通讯录与拉黑（不在本技能范围） |
 
-  例：`telegram_chat { "action": "chats", "unread": true }`、`telegram_send { "action": "reply", "chat": "-100…", "id": 102, "text": "…", "confirm": true }`。
+  例：`telegram_chat { "action": "chats", "unread": true }`、`telegram_send { "action": "reply", "chat": "-100…", "id": 101, "text": "…", "confirm": true }`。
 - 未登录时工具会直接说明「还没有登录 Telegram 账号：先在插件页本行完成扫码登录」。账号与凭据由插件页管理，
   不要索取、不要输出 api_id / api_hash、grant 或会话串，也不要写进任何文件或消息。
 - 台账、媒体、风格档案都在 `$DSH_HOME\telegram-userbot\`（`DSH_HOME` 默认 `%USERPROFILE%\.dsh`，
@@ -113,7 +113,7 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 分片文件长这样：
 
 ```
-12-06 16:18 #101 示例用户:  [animation]
+12-06 16:18 #101 示例用户: [animation]
 ![](media/101.mp4)
 12-06 16:21 #102 另一位用户: 示例消息
 ```
@@ -154,8 +154,8 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
      "chunkSize": 60,
      "order": "parts run newest to oldest; every part is chronological",
      "parts": [
-       { "file": "part-001.md", "from": 1006, "to": 1065, "count": 60,
-         "fromTime": "2026-11-30 12:00", "toTime": "2026-11-30 18:20" }
+       { "file": "part-001.md", "from": 1001, "to": 1060, "count": 60,
+         "fromTime": "2026-01-02 12:00", "toTime": "2026-01-02 18:20" }
      ]
    }
    ```
@@ -185,12 +185,12 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 
 总结一个窗口时用 `read` 的 `chunk` + `media: true`，一次把文字和媒体都取回来，分片里图就贴在那条消息的下一行（格式见上一节）。
 文件落在分片目录的 `media/` 下，命名是 `<消息id>.<扩展名>`；发送者给了文件名的文档用 `<消息id>-<原文件名>`，
-例如 `media/123456-bootlog.tar.gz`，比 `123456.bin` 有用。
+例如 `media/1003-bootlog.tar.gz`，比 `1003.bin` 有用。
 
 分片里的媒体标记会带上发送者给的文件名和大小：
 
 ```
-12-01 17:05 #123456 示例用户 (@example_user): 示例日志文件 [document name:bootlog.tar.gz 917KB]
+12-01 17:05 #1003 示例用户 (@example_user): 示例日志文件 [document name:bootlog.tar.gz 917KB]
 ```
 
 照片天然没有文件名（Telegram 一律重编码成 JPEG），文件名只对文档、音频、视频有意义。
@@ -240,13 +240,13 @@ ffmpeg -y -loglevel error -i <上一步的路径> -vf "fps=2,scale=240:-1,tile=4
 群可以隐藏管理员身份，这类消息的发送者不是某个人。`read` 显示：
 
 ```
-#1006 [10-30 12:36] 匿名 = Alex [示例头衔]: 这是一条示例消息 https://t.me/c/1234567890/1006
+#1006 [01-02 03:04] 匿名 = Alice [示例头衔]: 这是一条示例消息 https://t.me/c/1234567890/1006
 ```
 
 - `[示例头衔]` 是发送者设置的头衔，Telegram 把它随消息带给客户端；
-- `匿名 = Alex` 是工具用 `admins` 的头衔表反查出来的；同一头衔被多人使用时显示 `匿名 = A/B（同头衔）`，只能说「这几个人之一」；
+- `匿名 = Alice` 是工具用 `admins` 的头衔表反查出来的；同一头衔被多人使用时显示 `匿名 = A/B（同头衔）`，只能说「这几个人之一」；
 - 头衔查不到人时只显示 `匿名管理员`；
-- 普通用户发的消息，其自身头衔也显示在名字后，例如 `Alice (@alice) [成员]:`。
+- 普通用户发的消息，其自身头衔也显示在名字后，例如 `Bob (@bob) [成员]:`。
 
 ## 代回消息
 

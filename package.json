@@ -3,14 +3,6 @@
   "version": "0.33.0",
   "description": "Telegram MTProto userbot adapter for DeepSeek Harness's IM connector (@deepseek-ai/dsh-im)",
   "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/example-owner/dsh-im-telegram-userbot.git"
-  },
-  "homepage": "https://github.com/example-owner/dsh-im-telegram-userbot#readme",
-  "bugs": {
-    "url": "https://github.com/example-owner/dsh-im-telegram-userbot/issues"
-  },
   "keywords": [
     "deepseek-harness",
     "dsh",
