@@ -71,6 +71,7 @@ interface ConfigDraft {
   projectDir?: string
   logFile?: string
   richMessages: 'auto' | 'on' | 'off'
+  logEnabled: boolean
   debug: boolean
   sources: RuleDraft[]
   [key: string]: unknown
@@ -182,6 +183,7 @@ function plainIds(list: StoredEntry[]): string[] {
 function normalizeConfig(body: NonNullable<StateBody['config']>, labels: Record<string, LabelEntry>): ConfigDraft {
   const config = JSON.parse(JSON.stringify(body)) as ConfigDraft
   config.apiHash = undefined
+  if (typeof config.logEnabled !== 'boolean') config.logEnabled = true
   if (!Array.isArray(config.sources)) config.sources = []
   for (const source of config.sources) {
     source.chats = hydrateList(source.chats, labels)
@@ -895,7 +897,10 @@ export function SettingsPanel(props: SettingsPanelProps): React.ReactElement {
             help: '每一条连接和操作记录都会追加到这里。',
           }),
           React.createElement('div', { className: 'dsh-telegram-help dsh-telegram-api-note' }, 'API 凭据（api_id / api_hash）只在插件行页面上方的凭据表单中设置，这里不再重复显示。'),
-          switchRow('记录卡片与按钮的调试日志', '排查挂载、扫码与设置保存问题时开启。', current.debug === true, next => {
+          switchRow('写入插件日志文件', '关闭后不再创建或追加日志文件，也不再写入本插件的连接与排错日志；排错时再开启。', current.logEnabled !== false, next => {
+            mutate(d => { d.logEnabled = next })
+          }),
+          switchRow('记录卡片与按钮的调试日志', '在日志里额外记录卡片与按钮操作；仅在开启「写入插件日志文件」时有效。', current.debug === true, next => {
             mutate(d => { d.debug = next })
           }),
         ),

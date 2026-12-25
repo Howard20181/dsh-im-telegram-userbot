@@ -28,6 +28,9 @@ export interface LeveledLogger {
 
 /** A logger that tees to a file; every method is safe to call synchronously. */
 export class FileLogger implements LeveledLogger {
+  /** Whether writing is enabled at all; a disabled logger creates no file and drops every line. */
+  readonly enabled: boolean
+
   /** Absolute path of the file being appended to. */
   readonly path: string
 
@@ -40,11 +43,14 @@ export class FileLogger implements LeveledLogger {
   /**
    * @param path - absolute file path.
    * @param fallback - the profile logger, used when the file cannot be written.
+   * @param enabled - false disables file logging entirely, without creating parent directories.
    */
-  constructor(path: string, fallback?: LeveledLogger) {
+  constructor(path: string, fallback?: LeveledLogger, enabled = true) {
     this.path = path
     this.fallback = fallback
-    this.available = true
+    this.enabled = enabled
+    this.available = enabled
+    if (!enabled) return
     try {
       mkdirSync(dirname(path), { recursive: true })
     } catch {
@@ -59,6 +65,7 @@ export class FileLogger implements LeveledLogger {
    * @param message - text of the line.
    */
   #write(level: LogLevel, message: string): void {
+    if (!this.enabled) return
     const line = `${new Date().toISOString()} ${level} ${message}\n`
     if (this.available) {
       try {

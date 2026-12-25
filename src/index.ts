@@ -128,7 +128,7 @@ function messageOf(error: unknown): string {
 export async function apply(ctx: Context, config: RowConfig): Promise<void> {
   const resolved = resolveRow(config)
   // One file the operator can tail: a protocol failure has no other trace in a profile.
-  const logger = new FileLogger(resolved.logFile, ctx.logger)
+  const logger = new FileLogger(resolved.logFile, ctx.logger, resolved.logEnabled !== false)
   // The row's configuration page scans the QR code this login produces.
   const login = new LoginService(resolved, logger, ctx)
   // The page server mounts on its own schedule, so the routes wait for it instead of asking once:

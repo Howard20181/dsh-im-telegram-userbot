@@ -91,6 +91,8 @@ export interface RowConfig {
   projectDir?: string | undefined
   /** File this plugin appends its log to. */
   logFile?: string | undefined
+  /** Whether the plugin creates and appends to {@link logFile}. */
+  logEnabled: boolean
   /** How rich messages are sent. */
   richMessages: 'auto' | 'on' | 'off'
   /** Admission rules this row provides to the IM host. */
@@ -127,6 +129,8 @@ export const Config: z<any, RowConfig> = z.object({
    * not admit the chat, and the host stores and answers nothing.
    */
   sources: z.array(Source).default([]),
+  /** Whether the plugin creates and appends to its operator log file. */
+  logEnabled: z.boolean().default(true),
   /** Log the card's phase and button operations after every mount. */
   debug: z.boolean().default(false),
 })

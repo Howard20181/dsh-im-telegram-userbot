@@ -194,9 +194,10 @@ profile 曾在行配置里固定过这两个覆盖值，它们仍优先于凭据
 | `apiId` / `apiHash` | 无 | 把凭据钉在行里（高于 DSH 凭据存储）；一般留空，用插件页设置 |
 | `projectDir` | 包目录 | 含 `logs/` |
 | `logFile` | `<projectDir>/logs/telegram-<account>.log` | 本包的落盘日志 |
+| `logEnabled` | `true` | 是否创建并写入 `logFile`；设为 `false` 后不再写任何插件日志文件（也不创建目录） |
 | `richMessages` | `auto` | 是否发富文本消息（标题/列表/表格）。`auto` 只对机器人账号开启，用户账号要用富文本得写 `on` |
 | `sources` | `[]` | 交给 `dsh-im` 的准入规则，见下一节；不写就是一条也不准入 |
-| `debug` | `false` | 每次注册卡片后打印它的按钮布局 |
+| `debug` | `false` | 在日志里额外记录卡片注册后的按钮布局；仅在 `logEnabled` 为 `true` 时有效 |
 
 适配器自己的其余设置（`stream`、`callbackAnswerMs`、`messageGroupingMs`、`receiveOutgoing`、
 `linkPreview`、`testMode`）不在本行的 schema 里，走官方适配器的默认值。
@@ -252,7 +253,8 @@ userbot 在群里能看到**所有**消息，而 `dsh-im` 只把「私聊」或�
 
 界面按「准入规则 → 通用设置」排列：聊天选择器只列群组/频道，发送者选择器只列用户；已选项显示为
 带名称（或原始 ID）的可移除标签，输入关键字会自动搜索，清空搜索框点「搜索」可列出最近会话与通讯录。
-路径和调试开关收在「通用设置」的折叠区里；API 凭据只在行页面上方的凭据表单中设置，弹窗内不重复。
+路径、日志和调试开关收在「通用设置」的折叠区里；`写入插件日志文件`（`logEnabled`）关闭后不再创建或追加
+`logFile`，`记录卡片与按钮的调试日志`（`debug`）只是额外的调试明细。API 凭据只在行页面上方的凭据表单中设置，弹窗内不重复。
 底部「保存更改」只在有改动时可点，保存后
 会自动重新读取并确认配置已生效。
 
@@ -266,7 +268,7 @@ userbot 在群里能看到**所有**消息，而 `dsh-im` 只把「私聊」或�
 | `sources[].chats` | 搜索框 + 结果列表点选，已选项显示为可删的 chip；搜索框留空会列出通讯录与最近会话 |
 | `sources[].users` | 同上，按名字或用户名搜人 |
 | `sources[].writable` / `store` / `dispatch` | 官方 Switch 开关与下拉；`dispatch` 打开后才显示 agent 预设、模型、工作目录、`delivery` |
-| `richMessages` / `debug` / `projectDir` / `logFile` | 下拉、官方 Switch 与官方 Input 控件 |
+| `richMessages` / `logEnabled` / `debug` / `projectDir` / `logFile` | 下拉、官方 Switch 与官方 Input 控件 |
 | `api_id` / `api_hash` | 不在设置弹窗中重复出现：统一在插件行页面上方的凭据表单设置，写入 DSH 凭据 `TG_API_ID` / `TG_API_HASH` |
 
 **必须先登录**：选择器要问 Telegram 要联系人与搜索结果，未登录时不能保存并提示先完成扫码。
