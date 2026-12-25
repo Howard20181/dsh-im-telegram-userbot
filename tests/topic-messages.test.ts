@@ -44,7 +44,7 @@ function topicClient(maxId: number, topicId: number): {
 
 test('messages with threadId reads a topic backward through the search index', async () => {
   const { client, calls } = topicClient(130, 1234)
-  const reader = new TelegramReader(client as never, { authorized: true } as never)
+  const reader = new TelegramReader(client as never, { authorized: true } as never, { pageIntervalMs: 0 })
   const result = await reader.messages({ chatId: -1001234567890, threadId: 1234, limit: 130 })
   assert.equal(result.messages.length, 130)
   assert.deepEqual(result.messages.map((message: { id: number }) => message.id), Array.from({ length: 130 }, (_, index) => index + 1))

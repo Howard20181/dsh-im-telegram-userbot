@@ -41,6 +41,30 @@ const PAGE_LIMIT = 100
 /** Messages one `messages` call returns at most, across pages. */
 const MAX_HISTORY = 30000
 
+/** Minimum gap between consecutive history or search page requests. */
+const PAGE_INTERVAL_MS = 1000
+
+/** Flood waits one page request absorbs before the error reaches the caller. */
+const PAGE_FLOOD_ATTEMPTS = 8
+
+/**
+ * The seconds an mtcute RPC error asks the caller to wait.
+ *
+ * mtcute waits out short flood controls itself; longer ones surface as code 420 with the
+ * platform's `seconds`. Any other failure is not a flood wait.
+ *
+ * @param error - the thrown value.
+ * @returns seconds to wait, or undefined when the error is not a flood wait.
+ */
+function floodWaitSeconds(error: unknown): number | undefined {
+  if (typeof error !== 'object' || error === null) return undefined
+  const candidate = error as { code?: unknown, seconds?: unknown }
+  if (candidate.code !== 420) return undefined
+  return typeof candidate.seconds === 'number' && Number.isFinite(candidate.seconds) && candidate.seconds >= 0
+    ? candidate.seconds
+    : 0
+}
+
 /** One message carries 4096 characters; `send` splits above this. */
 const TEXT_LIMIT = 4000
 
@@ -433,16 +457,60 @@ export class TelegramReader {
   /** Last connection failure, empty when the last attempt succeeded. */
   error: string
 
+  /** Minimum gap between paginated read requests; 0 disables pacing. */
+  readonly pageIntervalMs: number
+
+  /** Waits between page requests; replaceable in tests. */
+  readonly wait: (milliseconds: number) => Promise<void>
+
+  /** When the last paginated request started, or 0 before the first. */
+  lastPageAt: number
+
   /**
    * @param client - the high-level client, built over the account's storage.
    * @param storage - the storage that loaded the grant.
+   * @param pacing - page interval and wait implementation; defaults to at most one page request per second.
    */
-  constructor(client: TelegramClient, storage: TelegramStorage) {
+  constructor(client: TelegramClient, storage: TelegramStorage, pacing: { pageIntervalMs?: number, wait?: (milliseconds: number) => Promise<void> } = {}) {
     this.client = client
     this.storage = storage
     this.uploads = new Map()
     this.me = null
     this.error = ''
+    this.pageIntervalMs = pacing.pageIntervalMs ?? PAGE_INTERVAL_MS
+    this.wait = pacing.wait ?? ((milliseconds: number) => new Promise(resolve => setTimeout(resolve, milliseconds)))
+    this.lastPageAt = 0
+  }
+
+  /** Wait until the next page request is due, then mark it as started. */
+  async #pacePage(): Promise<void> {
+    if (this.pageIntervalMs > 0 && this.lastPageAt > 0) {
+      const remaining = this.pageIntervalMs - (Date.now() - this.lastPageAt)
+      if (remaining > 0) await this.wait(remaining)
+    }
+    this.lastPageAt = Date.now()
+  }
+
+  /**
+   * Run one page request, waiting out a platform rate limit on that page.
+   *
+   * Pagination loops call this per request so a wait never discards pages already read.
+   *
+   * @param operation - the request for one page.
+   * @returns that page's result.
+   */
+  async #readPage<T>(operation: () => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt += 1) {
+      await this.#pacePage()
+      try {
+        return await operation()
+      } catch (error) {
+        const seconds = floodWaitSeconds(error)
+        if (seconds === undefined || attempt >= PAGE_FLOOD_ATTEMPTS) throw error
+        process.stderr.write(`[flood] 当前页限流，等待 ${seconds + 1} 秒后重试（第 ${attempt} 次）\n`)
+        await this.wait((seconds + 1) * 1000)
+      }
+    }
   }
 
   /**
@@ -567,14 +635,14 @@ export class TelegramReader {
     const seen = new Set<number>()
     let offset = 0
     while (true) {
-      const page = await this.client.searchMessages({
+      const page = await this.#readPage(() => this.client.searchMessages({
         chatId: query.chatId,
         query: '',
         threadId: query.threadId,
         ...(query.fromSelf === true ? { fromUser: 'me' } : {}),
         offset,
         limit: PAGE_LIMIT,
-      })
+      }))
       if (page.length === 0) break
       let reachedCursor = false
       for (const message of page) {
@@ -613,41 +681,41 @@ export class TelegramReader {
   ): Promise<Message[]> {
     const after = query.afterId
     if (query.threadId !== undefined) {
-      return this.client.searchMessages({
+      return this.#readPage(() => this.client.searchMessages({
         chatId: query.chatId,
         query: '',
         threadId: query.threadId,
         ...(query.fromSelf === true ? { fromUser: 'me' } : {}),
         offset: before ?? 0,
         limit,
-      })
+      }))
     }
     // The account's own messages are a search by sender: history has no "from me" filter here.
     if (query.fromSelf === true) {
-      return this.client.searchMessages({
+      return this.#readPage(() => this.client.searchMessages({
         chatId: query.chatId,
         fromUser: 'me',
         limit,
         offset: before ?? 0,
         ...(after === undefined ? {} : { minId: after }),
-      })
+      }))
     }
     if (after !== undefined) {
       // `reverse` reads forward from the cursor, one extra slot because the wrapper spends one on
       // the exclusive start; `minId` keeps the window above the cursor.
-      return this.client.getHistory(query.chatId, {
+      return this.#readPage(() => this.client.getHistory(query.chatId, {
         reverse: true,
         minId: after,
         offset: { id: before === undefined ? after : before + 1, date: 0 },
         limit: limit + 1,
-      })
+      }))
     }
     // The platform answers nothing for `offset_id = 0` combined with `max_id`, so the cursor is
     // the offset here; without one the read starts at the newest message.
-    return this.client.getHistory(query.chatId, {
+    return this.#readPage(() => this.client.getHistory(query.chatId, {
       limit,
       ...(before === undefined ? {} : { offset: { id: before, date: 0 } }),
-    })
+    }))
   }
 
   /**
@@ -672,14 +740,14 @@ export class TelegramReader {
     let offset = query.beforeId ?? 0
     while (collected.length < total) {
       const limit = Math.min(PAGE_LIMIT, total - collected.length)
-      const page = await this.client.searchMessages({
+      const page = await this.#readPage(() => this.client.searchMessages({
         chatId: query.chatId,
         query: query.text ?? '',
         ...(query.fromUser === undefined ? {} : { fromUser: query.fromUser }),
         ...(query.threadId === undefined ? {} : { threadId: query.threadId }),
         offset,
         limit,
-      })
+      }))
       if (page.length === 0) break
       collected.push(...page)
       if (page.length < limit) break
@@ -985,10 +1053,10 @@ export class TelegramReader {
     let cursor: number | undefined
     while (posts.length < total) {
       const limit = Math.min(PAGE_LIMIT, total - posts.length)
-      const page = await this.client.getHistory(query.chatId, {
+      const page = await this.#readPage(() => this.client.getHistory(query.chatId, {
         limit,
         ...(cursor === undefined ? {} : { offset: { id: cursor, date: 0 } }),
-      })
+      }))
       if (page.length === 0) break
       posts.push(...page)
       cursor = page[page.length - 1].id
