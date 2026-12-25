@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { Config, type RowConfig } from '../lib/config.js'
 import {
   registerSettingsRoutes,
+  SETTINGS_OPTIONS_PATH,
   SETTINGS_PATH,
   SETTINGS_SEARCH_PATH,
   SETTINGS_STATE_PATH,
@@ -86,6 +87,14 @@ interface MountOptions {
   failWrite?: string
   /** How the profile mounts the credential service: without one, or without this account's grant. */
   credentials?: 'present' | 'no-grant'
+  /** Agent presets the fake registry lists. */
+  presets?: Array<{ id: string; name?: string; description?: string; broken?: string }>
+  /** Model providers the fake LLM service lists. */
+  providers?: Array<{ id: string; name: string }>
+  /** Models each provider advertises. */
+  models?: Record<string, Array<{ id: string; name: string; description?: string }>>
+  /** Failure reason returned by every model listing. */
+  modelFailure?: string
 }
 
 /**
@@ -106,6 +115,14 @@ function mountSettings(options: MountOptions = {}) {
   if ((options.editor ?? 'present') === 'present') services.configEditor = editor
   if (options.editor === 'no-edit') services.configEditor = {}
   if (options.credentials === 'no-grant') services['telegram-store'] = { readGrant: async () => undefined }
+  services.agentPresets = { list: async () => options.presets ?? [] }
+  services.llm = {
+    listProviders: () => options.providers ?? [],
+    listModels: async (provider: string) => {
+      if (options.modelFailure !== undefined) throw new Error(options.modelFailure)
+      return options.models?.[provider] ?? []
+    },
+  }
   const context: SettingsContext = {
     get: (name: string) => services[name],
     ...(options.entry ?? true ? { fiber: { entry: ENTRY } } : {}),
@@ -147,13 +164,14 @@ test('the page, its state and the picker mount as authenticated exact routes', (
     ['exact', SETTINGS_PATH, 'required'],
     ['exact', SETTINGS_STATE_PATH, 'required'],
     ['exact', SETTINGS_SEARCH_PATH, 'required'],
+    ['exact', SETTINGS_OPTIONS_PATH, 'required'],
   ])
   assert.equal(typeof dispose, 'function')
 })
 
 test('disposing the registration removes every route', () => {
   const { server, dispose } = mountSettings()
-  assert.equal(server.routes.length, 3)
+  assert.equal(server.routes.length, 4)
   dispose?.()
   assert.deepEqual(server.routes, [])
 })
@@ -169,6 +187,72 @@ test('a context without service lookup mounts nothing and stays silent', () => {
   const { dispose, warnings } = mountSettings({ ctx: false })
   assert.equal(dispose, null)
   assert.deepEqual(warnings, [])
+})
+
+test('the options route lists readable agent presets and model providers', async () => {
+  const { route } = mountSettings({
+    presets: [
+      { id: 'chat-reply', name: '聊天回复', description: '读群与私聊、按本人语气代回' },
+      { id: 'standard', name: 'Standard' },
+      { id: 'broken-preset', broken: 'workflow-ptc: never started' },
+    ],
+    providers: [
+      { id: 'command-code', name: 'Command Code' },
+      { id: 'deepseek-account', name: 'deepseek-account' },
+    ],
+  })
+  const response = await callRoute(route(SETTINGS_OPTIONS_PATH), new FakeRequest('GET'))
+  assert.equal(response.status, 200)
+  assert.deepEqual(response.json(), {
+    presets: [
+      { value: 'chat-reply', label: '聊天回复 · chat-reply', description: '读群与私聊、按本人语气代回' },
+      { value: 'standard', label: 'Standard · standard' },
+      { value: 'broken-preset', label: 'broken-preset', description: '当前不可用：workflow-ptc: never started', disabled: true },
+    ],
+    providers: [
+      { value: 'command-code', label: 'Command Code · command-code' },
+      { value: 'deepseek-account', label: 'deepseek-account' },
+    ],
+  })
+})
+
+test('the options route lists the models advertised by the requested provider', async () => {
+  const { route } = mountSettings({
+    models: {
+      'command-code': [
+        { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', description: 'Chat' },
+        { id: 'plain-id', name: 'plain-id' },
+      ],
+    },
+  })
+  const response = await callRoute(
+    route(SETTINGS_OPTIONS_PATH),
+    new FakeRequest('GET', undefined, `${SETTINGS_OPTIONS_PATH}?provider=command-code`),
+  )
+  assert.equal(response.status, 200)
+  assert.deepEqual(response.json(), {
+    models: [
+      { value: 'deepseek/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash · deepseek/deepseek-v4.1-flash', description: 'Chat' },
+      { value: 'plain-id', label: 'plain-id' },
+    ],
+  })
+})
+
+test('a provider whose model list cannot be read answers with the reason instead of failing', async () => {
+  const { route } = mountSettings({ modelFailure: 'catalog unavailable' })
+  const response = await callRoute(
+    route(SETTINGS_OPTIONS_PATH),
+    new FakeRequest('GET', undefined, `${SETTINGS_OPTIONS_PATH}?provider=command-code`),
+  )
+  assert.equal(response.status, 200)
+  assert.deepEqual(response.json(), { models: [], message: 'catalog unavailable' })
+})
+
+test('the options route refuses methods other than GET and HEAD', async () => {
+  const { route } = mountSettings()
+  const response = await callRoute(route(SETTINGS_OPTIONS_PATH), new FakeRequest('POST'))
+  assert.equal(response.status, 405)
+  assert.deepEqual(response.json(), { message: 'method not allowed' })
 })
 
 test('GET on the page path answers the document as HTML', async () => {

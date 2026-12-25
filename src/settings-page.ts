@@ -23,6 +23,8 @@ export interface SettingsPagePaths {
   state: string
   /** Path answering the pickers' searches. */
   search: string
+  /** Path listing the agent presets, providers and provider models. */
+  options: string
 }
 
 /**
@@ -35,6 +37,7 @@ export function renderSettingsPage(paths: SettingsPagePaths): string {
   return SETTINGS_PAGE_TEMPLATE
     .replace('__STATE_BASE__', JSON.stringify(paths.state))
     .replace('__SEARCH_BASE__', JSON.stringify(paths.search))
+    .replace('__OPTIONS_BASE__', JSON.stringify(paths.options))
 }
 
 /** The document, with its route base left as a placeholder for {@link renderSettingsPage}. */
@@ -207,6 +210,7 @@ const SETTINGS_PAGE_TEMPLATE = `<!doctype html>
 
 var STATE_BASE = __STATE_BASE__;
 var SEARCH_BASE = __SEARCH_BASE__;
+var OPTIONS_BASE = __OPTIONS_BASE__;
 
 var state = { loggedIn: false, account: null, config: null };
 var draft = null;
@@ -214,6 +218,7 @@ var dirty = false;
 var labelCache = {};
 var searchSeq = 0;
 var labelsWarm = false;
+var selectionOptions = { loaded: false, presets: [], providers: [], models: {}, modelErrors: {}, modelPending: {}, pending: null, error: '' };
 
 if (window.self !== window.top) {
   document.body.className = 'embedded';
@@ -474,17 +479,69 @@ function textInput(value, placeholder, onInput, className) {
   return input;
 }
 
-function selectInput(options, value, onChange) {
-  var select = el('select', {});
+function populateSelect(select, options, value) {
+  select.textContent = '';
   var found = false;
   options.forEach(function (option) {
     if (option.value === value) found = true;
-    select.appendChild(el('option', { value: option.value, text: option.label }));
+    var label = option.label || option.value || '';
+    if (option.disabled) label += ' · 当前不可用';
+    select.appendChild(el('option', { value: option.value, text: label, disabled: option.disabled === true }));
   });
   if (found) select.value = value;
   else if (options.length > 0) select.value = options[0].value;
+  else select.value = '';
+}
+
+function selectInput(options, value, onChange) {
+  var select = el('select', {});
+  populateSelect(select, options, value);
   select.addEventListener('change', function () { onChange(select.value); markDirty(); });
   return select;
+}
+
+function withCurrentOption(options, value, suffix) {
+  var list = Array.isArray(options) ? options.slice() : [];
+  var current = value === undefined || value === null ? '' : String(value);
+  if (current === '') return list;
+  for (var i = 0; i < list.length; i++) if (list[i].value === current) return list;
+  list.unshift({ value: current, label: current + (suffix || '（当前值，不在可选列表）') });
+  return list;
+}
+
+function ensureOptions() {
+  if (selectionOptions.loaded) return Promise.resolve();
+  if (selectionOptions.pending) return selectionOptions.pending;
+  selectionOptions.pending = fetch(OPTIONS_BASE)
+    .then(function (response) { return response.json(); })
+    .then(function (body) {
+      if (body.message) { selectionOptions.error = body.message; return; }
+      selectionOptions.presets = Array.isArray(body.presets) ? body.presets : [];
+      selectionOptions.providers = Array.isArray(body.providers) ? body.providers : [];
+      selectionOptions.error = '';
+      selectionOptions.loaded = true;
+    })
+    .catch(function (error) { selectionOptions.error = String(error); })
+    .then(function () { selectionOptions.pending = null; });
+  return selectionOptions.pending;
+}
+
+function ensureModels(provider) {
+  if (!provider) return Promise.resolve();
+  if (Object.prototype.hasOwnProperty.call(selectionOptions.models, provider)) return Promise.resolve();
+  if (selectionOptions.modelPending[provider]) return selectionOptions.modelPending[provider];
+  selectionOptions.modelPending[provider] = fetch(OPTIONS_BASE + '?provider=' + encodeURIComponent(provider))
+    .then(function (response) { return response.json(); })
+    .then(function (body) {
+      selectionOptions.models[provider] = Array.isArray(body.models) ? body.models : [];
+      selectionOptions.modelErrors[provider] = body.message || '';
+    })
+    .catch(function (error) {
+      selectionOptions.models[provider] = [];
+      selectionOptions.modelErrors[provider] = String(error);
+    })
+    .then(function () { delete selectionOptions.modelPending[provider]; });
+  return selectionOptions.modelPending[provider];
 }
 
 function checkbox(labelHtml, value, onChange) {
@@ -552,7 +609,18 @@ function sourceCard(source, index, sources) {
   var hasDispatch = source.dispatch !== undefined && source.dispatch !== null;
   card.appendChild(checkbox('<b>交给分派会话自动回复</b><small>关闭时消息只入库，不会交给 agent 回答。</small>', hasDispatch, function (value) {
     if (value) {
-      source.dispatch = { agentPreset: 'chat-reply', provider: '', model: '', cwd: '', delivery: 'steer', prompt: '' };
+      var defaultPreset = 'chat-reply';
+      var presetFound = false;
+      for (var p = 0; p < selectionOptions.presets.length; p++) {
+        if (selectionOptions.presets[p].value === 'chat-reply') { presetFound = true; break; }
+      }
+      if (!presetFound) {
+        for (var q = 0; q < selectionOptions.presets.length; q++) {
+          if (!selectionOptions.presets[q].disabled) { defaultPreset = selectionOptions.presets[q].value; break; }
+        }
+      }
+      var defaultProvider = selectionOptions.providers.length > 0 ? selectionOptions.providers[0].value : '';
+      source.dispatch = { agentPreset: defaultPreset, provider: defaultProvider, model: '', cwd: '', delivery: 'steer', prompt: '' };
     } else {
       source.dispatch = null;
     }
@@ -564,12 +632,67 @@ function sourceCard(source, index, sources) {
     var box = el('div', { class: 'subcard' });
     box.appendChild(el('p', { class: 'subcard-title', text: '自动回复的会话配置' }));
     box.appendChild(el('p', { class: 'hint', text: '这些字段决定用哪个 agent 预设、模型和目录来回答消息。' }));
+    var modelSelect = el('select', {});
+    function fillModelSelect() {
+      var provider = d.provider || '';
+      var loaded = Object.prototype.hasOwnProperty.call(selectionOptions.models, provider);
+      var models = loaded ? selectionOptions.models[provider] : [];
+      var list = [];
+      if (!provider) {
+        list = [{ value: '', label: '请先选择模型提供方' }];
+      } else if (!loaded) {
+        list = [{ value: d.model || '', label: (d.model || '正在读取模型列表…') + (d.model ? '（正在读取…）' : '') }];
+      } else if (models.length === 0) {
+        if (d.model) {
+          var failed = selectionOptions.modelErrors[provider];
+          list = [{ value: d.model, label: d.model + (failed ? '（当前值；未能读取模型列表）' : '（当前值；该提供方没有公布模型）') }];
+        } else {
+          list = [{ value: '', label: selectionOptions.modelErrors[provider] ? '未能读取模型列表' : '该提供方没有可选的模型' }];
+        }
+      } else {
+        list = withCurrentOption(models, d.model, '（当前值，不在可选列表）');
+      }
+      populateSelect(modelSelect, list, d.model || '');
+    }
+    fillModelSelect();
+    modelSelect.addEventListener('change', function () {
+      d.model = modelSelect.value;
+      markDirty();
+    });
+    ensureModels(d.provider).then(function () {
+      var models = Object.prototype.hasOwnProperty.call(selectionOptions.models, d.provider) ? selectionOptions.models[d.provider] : [];
+      if (!d.model && models.length > 0) {
+        d.model = models[0].value;
+        markDirty();
+      }
+      fillModelSelect();
+    });
     var dRow = el('div', { class: 'row' });
-    dRow.appendChild(field('Agent 预设（agentPreset）', textInput(d.agentPreset, 'chat-reply', function (v) { d.agentPreset = v; })));
-    dRow.appendChild(field('模型提供方（provider）', textInput(d.provider, '例如 command-code', function (v) { d.provider = v; })));
+    dRow.appendChild(field('Agent 预设（agentPreset）', selectInput(
+      withCurrentOption(selectionOptions.presets, d.agentPreset, '（当前值，不在预设列表）'),
+      d.agentPreset,
+      function (v) { d.agentPreset = v; },
+    ), '来自 DSH 当前已注册的 agent 预设；读取失败时保留当前值。'));
+    dRow.appendChild(field('模型提供方（provider）', selectInput(
+      withCurrentOption(selectionOptions.providers, d.provider, '（当前值，不在提供方列表）'),
+      d.provider,
+      function (v) {
+        d.provider = v;
+        ensureModels(v).then(function () {
+          var models = Object.prototype.hasOwnProperty.call(selectionOptions.models, v) ? selectionOptions.models[v] : [];
+          var offered = false;
+          for (var m = 0; m < models.length; m++) if (models[m].value === d.model) { offered = true; break; }
+          if (models.length > 0 && !offered) {
+            d.model = models[0].value;
+            markDirty();
+          }
+          fillModelSelect();
+        });
+      },
+    ), '来自 DSH 当前已注册的模型提供方；切换后会刷新模型列表。'));
     box.appendChild(dRow);
     var dRow2 = el('div', { class: 'row' });
-    dRow2.appendChild(field('模型 ID（model）', textInput(d.model, '例如 deepseek/deepseek-v4.1-flash', function (v) { d.model = v; })));
+    dRow2.appendChild(field('模型 ID（model）', modelSelect, '来自所选提供方公布的模型目录；读取失败时保留当前值。'));
     dRow2.appendChild(field('工作目录（cwd）', textInput(d.cwd, 'C:/Users/me/.dsh/im', function (v) { d.cwd = v; }), '必须是已存在的绝对路径。'));
     box.appendChild(dRow2);
     var dRow3 = el('div', { class: 'row' });
@@ -676,9 +799,12 @@ function applyLoaded(body) {
 function load(options) {
   var silent = options && options.silent === true;
   if (!silent) setStatus('读取中…');
-  return fetch(STATE_BASE)
-    .then(function (response) { return response.json(); })
-    .then(function (body) {
+  return Promise.all([
+    fetch(STATE_BASE).then(function (response) { return response.json(); }),
+    ensureOptions(),
+  ])
+    .then(function (results) {
+      var body = results[0];
       if (body.message && !body.config) { setStatus(body.message, 'error'); return false; }
       dirty = false;
       applyLoaded(body);

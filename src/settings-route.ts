@@ -30,6 +30,9 @@ export const SETTINGS_STATE_PATH = `${SETTINGS_PATH}/state`
 /** Absolute path the pickers query for chats and senders. */
 export const SETTINGS_SEARCH_PATH = `${SETTINGS_PATH}/search`
 
+/** Absolute path the dispatch fields query for presets, providers and models. */
+export const SETTINGS_OPTIONS_PATH = `${SETTINGS_PATH}/options`
+
 /** Largest number of picker entries one answer carries. */
 const SEARCH_LIMIT = 25
 
@@ -57,6 +60,50 @@ interface ConfigEditorService {
     entry: RowEntry,
     change: (current: Record<string, unknown>, inherited: Record<string, unknown>) => Record<string, unknown>,
   ): Promise<void>
+}
+
+/** One agent preset as the DSH registry lists it. */
+interface AgentPresetRow {
+  /** Stable preset id stored in `dispatch.agentPreset`. */
+  id: string
+  /** Human-readable name shown beside the id. */
+  name?: string
+  /** Explanation shown under the selector. */
+  description?: string
+  /** Failure reason when the preset is currently broken. */
+  broken?: string
+}
+
+/** The subset of DSH's agent preset registry this route lists. */
+interface AgentPresetsService {
+  /** @returns registered presets, including currently broken declarations. */
+  list(): Promise<AgentPresetRow[]>
+}
+
+/** One model provider route DSH currently has registered. */
+interface LlmProviderRow {
+  /** Route key stored in `dispatch.provider`. */
+  id: string
+  /** Human-readable provider name. */
+  name: string
+}
+
+/** One model advertised by a provider. */
+interface LlmModelRow {
+  /** Model id stored in `dispatch.model`. */
+  id: string
+  /** Human-readable model name. */
+  name: string
+  /** Optional distinction between similar models. */
+  description?: string
+}
+
+/** The subset of DSH's LLM service this route queries. */
+interface LlmService {
+  /** @returns registered provider routes. */
+  listProviders(): LlmProviderRow[]
+  /** @param provider - registered provider route to inspect. @returns its advertised models. */
+  listModels(provider: string): Promise<LlmModelRow[]>
 }
 
 /** The context members the routes need beyond `get`. */
@@ -117,9 +164,99 @@ export function registerSettingsRoutes(deps: SettingsDeps): (() => void) | null 
       auth: 'required',
       handler: (request, response) => handleSearch(deps, request, response),
     }),
+    server.register({
+      kind: 'exact',
+      path: SETTINGS_OPTIONS_PATH,
+      auth: 'required',
+      handler: (request, response) => handleOptions(deps, request, response),
+    }),
   ]
   return () => {
     for (const dispose of disposers) dispose()
+  }
+}
+
+/** One select option the settings page renders. */
+interface SelectOption {
+  /** Value stored in the configuration. */
+  value: string
+  /** Label shown in the dropdown. */
+  label: string
+  /** Optional explanation shown beneath the selector. */
+  description?: string
+  /** Whether the option cannot be chosen. */
+  disabled?: boolean
+}
+
+/**
+ * Answer the dispatch-option route.
+ *
+ * Without `provider`, lists registered agent presets and LLM providers. With `provider`, lists the
+ * models that provider advertises. A provider whose catalog cannot be read is answered with an
+ * empty list and the reason, so the page can keep the stored value selectable instead of failing.
+ */
+async function handleOptions(
+  deps: SettingsDeps,
+  request: IncomingMessage,
+  response: ServerResponse,
+): Promise<void> {
+  try {
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      json(response, 405, { message: 'method not allowed' })
+      return
+    }
+    const provider = new URL(request.url ?? SETTINGS_OPTIONS_PATH, 'http://localhost').searchParams.get('provider')
+    const ctx = deps.ctx
+    if (provider !== null) {
+      const llm = ctx?.get('llm') as LlmService | undefined
+      if (llm === undefined || typeof llm.listModels !== 'function') {
+        json(response, 200, { models: [], message: '当前 profile 没有提供 DSH 模型目录（llm 服务）' })
+        return
+      }
+      try {
+        const models = await llm.listModels(provider)
+        const options: SelectOption[] = models.map(model => ({
+          value: model.id,
+          label: model.name && model.name !== model.id ? `${model.name} · ${model.id}` : model.id,
+          ...model.description === undefined ? {} : { description: model.description },
+        }))
+        json(response, 200, { models: options })
+      } catch (error) {
+        json(response, 200, { models: [], message: messageOf(error) })
+      }
+      return
+    }
+    const presetRows = await (async () => {
+      const registry = ctx?.get('agentPresets') as AgentPresetsService | undefined
+      if (registry === undefined || typeof registry.list !== 'function') return []
+      try {
+        return await registry.list()
+      } catch (error) {
+        deps.logger.warn(`[telegram] 读取 agent 预设列表失败：${messageOf(error)}`)
+        return []
+      }
+    })()
+    const presets: SelectOption[] = presetRows.map(preset => ({
+      value: preset.id,
+      label: preset.name && preset.name !== preset.id ? `${preset.name} · ${preset.id}` : preset.id,
+      ...preset.description === undefined ? {} : { description: preset.description },
+      ...preset.broken === undefined ? {} : { disabled: true, description: `当前不可用：${preset.broken}` },
+    }))
+    let providers: SelectOption[] = []
+    const llm = ctx?.get('llm') as LlmService | undefined
+    if (llm !== undefined && typeof llm.listProviders === 'function') {
+      try {
+        providers = llm.listProviders().map(provider => ({
+          value: provider.id,
+          label: provider.name && provider.name !== provider.id ? `${provider.name} · ${provider.id}` : provider.id,
+        }))
+      } catch (error) {
+        deps.logger.warn(`[telegram] 读取模型提供方列表失败：${messageOf(error)}`)
+      }
+    }
+    json(response, 200, { presets, providers })
+  } catch (error) {
+    json(response, 400, { message: messageOf(error) })
   }
 }
 
