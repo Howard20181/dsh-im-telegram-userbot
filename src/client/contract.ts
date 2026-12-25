@@ -21,8 +21,8 @@ export interface ClientBundleEntry {
   id: string
   /** Builds the module's exports; the loader calls it once, with its own `require`. */
   factory: (require: LoaderRequire) => unknown
-  /** Stylesheets the loader links before the first render. */
-  meta: () => { stylesheets: Record<string, string> }
+  /** Stylesheets the loader installs before the first render. */
+  meta: () => { stylesheets: Record<string, { text: () => string }> }
 }
 
 declare global {
@@ -43,6 +43,22 @@ export interface ButtonProps {
   /** Runs the section's request. */
   onClick?: () => void
   /** Button label. */
+  children?: ReactNS.ReactNode
+}
+
+/** Props the bundle passes to the primitives' `Modal`; a headless dialog holds the settings view. */
+export interface ModalProps {
+  /** Whether the dialog is open. */
+  open: boolean
+  /** Called when the mask, Escape, or the dialog's own close button asks to dismiss it. */
+  onClose: () => void
+  /** Accessible name of the dialog. */
+  title: string
+  /** Render children directly in the card instead of the default header and body. */
+  headless?: boolean
+  /** Extra class on the dialog card, used by this bundle's shipped CSS. */
+  className?: string
+  /** Dialog contents. */
   children?: ReactNS.ReactNode
 }
 
@@ -70,6 +86,8 @@ export interface SecretFieldProps {
 export interface UiPrimitives {
   /** The styled button atom. */
   Button: ReactNS.ComponentType<ButtonProps>
+  /** The centered dialog over a page mask, rendered through a body portal. */
+  Modal: ReactNS.ComponentType<ModalProps>
   /** The write-only credential control. */
   SettingsSecretField: ReactNS.ComponentType<SecretFieldProps>
 }

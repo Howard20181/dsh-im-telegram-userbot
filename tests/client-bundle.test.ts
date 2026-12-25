@@ -83,8 +83,9 @@ test('the bundle registers one factory under the package id', () => {
   const bundle = loadClientBundle()
   assert.equal(bundle.id, 'dsh-im-telegram-userbot')
   assert.equal(typeof bundle.meta, 'function')
-  // Round-tripped because the registration was built inside the page's own context.
-  assert.deepEqual(JSON.parse(JSON.stringify(bundle.meta())), { stylesheets: {} })
+  const meta = bundle.meta()
+  assert.deepEqual(Object.keys(meta.stylesheets), ['settings.css'])
+  assert.match(meta.stylesheets['settings.css'].text(), /\.dsh-telegram-settings-modal/)
   assert.equal(typeof bundle.exports.apply, 'function')
   assert.ok(Array.isArray(bundle.exports.inject))
 })
@@ -335,19 +336,22 @@ test('an authorized attempt names the signed-in account', async () => {
   assert.deepEqual(paragraphs(mounted, 'dsh-telegram-cred-ok'), ['已登录：Probe User (@probe_user)'])
 })
 
-test('the settings entry opens the settings document in a new tab', async () => {
-  const opened: string[][] = []
+test('the settings entry opens the settings document inside the app and closes it', async () => {
   const { fetch } = fakeFetch(() => statusAnswer({ state: 'idle' }))
-  const { mounted } = mountRowPage({
-    globals: {
-      fetch,
-      open: (url: string, target: string, features: string) => { opened.push([url, target, features]) },
-    },
-  })
+  const { mounted } = mountRowPage({ globals: { fetch } })
   await mounted.settle()
+  assert.equal(mounted.findAll('iframe').length, 0)
 
   button(mounted, '打开设置页').click()
-  assert.deepEqual(opened, [['/telegram-userbot/settings', '_blank', 'noreferrer']])
+  await mounted.settle()
+  const frame = mounted.find('iframe')
+  assert.equal(frame.props.src, '/telegram-userbot/settings')
+  assert.equal(frame.props.title, '准入与行为')
+  assert.ok(mounted.findAll('div').some(node => node.props.className === 'dsh-telegram-settings-modal'))
+
+  button(mounted, '关闭').click()
+  await mounted.settle()
+  assert.equal(mounted.findAll('iframe').length, 0)
 })
 
 test('an English page renders the English copy', async () => {

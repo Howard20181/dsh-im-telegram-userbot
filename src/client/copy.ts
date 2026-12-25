@@ -36,6 +36,7 @@ export interface Copy {
   settingsTitle: string
   settingsLead: string
   settingsOpen: string
+  settingsClose: string
   settingsHint: string
 }
 
@@ -69,7 +70,8 @@ const ZH: Copy = {
   settingsTitle: '准入与行为',
   settingsLead: '注册哪些聊天、放行哪些发送者、消息交给谁回答，以及富消息与调试开关。聊天和发送者从 Telegram 里选，不用填 id。',
   settingsOpen: '打开设置页',
-  settingsHint: '设置页是独立页面，需要先登录账号才能读取联系人与搜索聊天。',
+  settingsClose: '关闭',
+  settingsHint: '设置页会在应用内打开，需要先登录账号才能读取联系人与搜索聊天。',
   loginDone: '已登录',
   loginFailed: '登录失败',
 }
@@ -106,7 +108,8 @@ const EN: Copy = {
   settingsTitle: 'Admission and behavior',
   settingsLead: 'Which chats are admitted, which senders may speak, who answers them, plus rich messages and debug logging. Chats and senders are picked from Telegram, so no id has to be typed.',
   settingsOpen: 'Open settings',
-  settingsHint: 'The settings page is its own document; signing an account in comes first, so it can read contacts and search chats.',
+  settingsClose: 'Close',
+  settingsHint: 'The settings page opens inside the app; signing an account in comes first, so it can read contacts and search chats.',
 }
 
 /**

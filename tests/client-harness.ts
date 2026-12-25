@@ -102,7 +102,7 @@ export interface LoadedClientBundle {
   /** The id the bundle registered under. */
   id: string
   /** The registration's `meta`. */
-  meta: () => { stylesheets: Record<string, string> }
+  meta: () => { stylesheets: Record<string, { text: () => string }> }
   /** What the emitted factory returned. */
   exports: { apply: (ctx: unknown) => void; inject: readonly string[] }
   /** The React surface the bundle resolved. */
@@ -295,6 +295,15 @@ function createRuntime(): Runtime {
 const primitiveUi = {
   /** Stands in for the primitives' `Button`. */
   Button: (props: Record<string, unknown>, runtime: Runtime): Element => runtime.createElement(BUTTON, props),
+  /** Stands in for the primitives' portaled `Modal`, rendering its dialog in the tree when open. */
+  Modal: (props: Record<string, unknown>, runtime: Runtime): Element => props.open === true
+    ? runtime.createElement('div', {
+      role: 'dialog',
+      'aria-label': props.title,
+      className: props.className,
+      children: props.children,
+    })
+    : runtime.createElement('div', { role: 'dialog', hidden: true }),
   /** Stands in for the primitives' `SettingsSecretField`. */
   SettingsSecretField: (props: Record<string, unknown>, runtime: Runtime): Element => runtime.createElement(SECRET_FIELD, props),
 }
@@ -308,7 +317,7 @@ const primitiveUi = {
 export function loadClientBundle(globals: Partial<BrowserGlobals> = {}): LoadedClientBundle {
   const source = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
   const runtime = createRuntime()
-  let captured: { id: string; factory: (require: (specifier: string) => unknown) => Record<string, unknown>, meta: () => { stylesheets: Record<string, string> } } | undefined
+  let captured: { id: string; factory: (require: (specifier: string) => unknown) => Record<string, unknown>, meta: () => { stylesheets: Record<string, { text: () => string }> } } | undefined
 
   const page = {
     __ModuleLoader__: {
@@ -328,6 +337,7 @@ export function loadClientBundle(globals: Partial<BrowserGlobals> = {}): LoadedC
   const entry = captured
   const primitives = {
     Button: (props: Record<string, unknown>) => primitiveUi.Button(props, runtime),
+    Modal: (props: Record<string, unknown>) => primitiveUi.Modal(props, runtime),
     SettingsSecretField: (props: Record<string, unknown>) => primitiveUi.SettingsSecretField(props, runtime),
   }
   const require = (specifier: string): unknown => {

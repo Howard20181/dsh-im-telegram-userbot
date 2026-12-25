@@ -1,8 +1,10 @@
 /**
- * The row's settings entry.
+ * The row's settings entry and the in-app dialog that displays the settings document.
  *
  * The fields themselves live on a document of their own: their pickers search Telegram, which a
  * row section cannot do without turning every keystroke into a Remote call.
+ * The desktop shell denies `window.open` for app URLs; its `dsh-app` protocol forwards non-asset
+ * paths to the Host, so an iframe loads the same authenticated route in the web app and desktop.
  *
  * @module dsh-im-telegram-userbot/client/settings-section
  */
@@ -20,6 +22,7 @@ import type { SectionProps } from './contract.ts'
 export function SettingsSection(props: SectionProps): React.ReactElement {
   const ctx = props.ctx
   const copy = copyFor(ctx.locale?.current ?? 'zh')
+  const [open, setOpen] = React.useState(false)
   return React.createElement('div', { className: 'dsh-telegram-settings' },
     React.createElement('h4', { key: 'title' }, copy.settingsTitle),
     React.createElement('p', { key: 'lead' }, copy.settingsLead),
@@ -27,10 +30,35 @@ export function SettingsSection(props: SectionProps): React.ReactElement {
       key: 'open',
       variant: 'primary',
       size: 'sm',
-      // A user click, so the new tab is not treated as an unrequested popup.
-      onClick: () => { window.open(SETTINGS_PATH, '_blank', 'noreferrer') },
+      onClick: () => { setOpen(true) },
       children: copy.settingsOpen,
     }),
     React.createElement('p', { key: 'hint' }, copy.settingsHint),
+    React.createElement(ui.Modal, {
+      key: 'modal',
+      open,
+      onClose: () => { setOpen(false) },
+      title: copy.settingsTitle,
+      headless: true,
+      className: 'dsh-telegram-settings-modal',
+    },
+      React.createElement('div', { key: 'view', className: 'dsh-telegram-settings-view' },
+        React.createElement('div', { key: 'bar', className: 'dsh-telegram-settings-bar' },
+          React.createElement('strong', { key: 'title', className: 'dsh-telegram-settings-bar-title' }, copy.settingsTitle),
+          React.createElement(ui.Button, {
+            key: 'close',
+            size: 'sm',
+            onClick: () => { setOpen(false) },
+            children: copy.settingsClose,
+          }),
+        ),
+        React.createElement('iframe', {
+          key: 'frame',
+          src: SETTINGS_PATH,
+          title: copy.settingsTitle,
+          className: 'dsh-telegram-settings-frame',
+        }),
+      ),
+    ),
   )
 }
