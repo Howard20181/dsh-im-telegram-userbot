@@ -10,6 +10,8 @@
 
 import { React, ui } from './runtime.ts'
 import type { Copy } from './copy.ts'
+import type { ClientContext } from './contract.ts'
+import { CredentialSection } from './credential-section.ts'
 
 /** Route answering the effective configuration and accepting a replacement. */
 const STATE_PATH = '/telegram-userbot/settings/state'
@@ -124,6 +126,8 @@ interface StatusState {
 export interface SettingsPanelProps {
   /** Localized dialog title and close label. */
   copy: Copy
+  /** Client root context, shared with the row's outer credential form. */
+  ctx: ClientContext
   /** Called by the panel's close button. */
   onClose: () => void
 }
@@ -311,10 +315,10 @@ function Field(props: { label: string; control: React.ReactElement; help?: strin
  * @returns the panel element.
  */
 export function SettingsPanel(props: SettingsPanelProps): React.ReactElement {
-  const { copy, onClose } = props
+  const { copy, ctx, onClose } = props
   const [loggedIn, setLoggedIn] = React.useState(false)
   const [account, setAccount] = React.useState<string | null>(null)
-  const [hasApiHash, setHasApiHash] = React.useState(false)
+  const [rowApiOverride, setRowApiOverride] = React.useState(false)
   const [draft, setDraft] = React.useState<ConfigDraft | null>(null)
   const [dirty, setDirty] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
@@ -433,7 +437,7 @@ export function SettingsPanel(props: SettingsPanelProps): React.ReactElement {
       const normalized = normalizeConfig(resultConfig, labelsRef.current)
       setLoggedIn(body.loggedIn === true)
       setAccount(body.account ?? null)
-      setHasApiHash(resultConfig.hasApiHash === true)
+      setRowApiOverride((resultConfig.apiId !== undefined && resultConfig.apiId !== null) || resultConfig.hasApiHash === true)
       dirtyRef.current = false
       setDirty(false)
       setDraftBoth(normalized)
@@ -867,7 +871,6 @@ export function SettingsPanel(props: SettingsPanelProps): React.ReactElement {
   }
 
   function generalSection(current: ConfigDraft): React.ReactElement {
-    const apiIdValue = current.apiId === null || current.apiId === undefined ? '' : String(current.apiId)
     return React.createElement('div', { className: 'dsh-telegram-card', key: 'general' },
       React.createElement('h2', { className: 'dsh-telegram-card-title' }, '通用设置'),
       React.createElement(Field, {
@@ -897,25 +900,13 @@ export function SettingsPanel(props: SettingsPanelProps): React.ReactElement {
             control: inputControl(current.logFile, '', value => { mutate(d => { d.logFile = value }) }, { className: 'dsh-telegram-mono', ariaLabel: '日志文件' }),
             help: '每一条连接和操作记录都会追加到这里。',
           }),
-          React.createElement('div', { className: 'dsh-telegram-grid' },
-            React.createElement(Field, {
-              label: 'api_id',
-              control: inputControl(apiIdValue, '从 my.telegram.org 取得', value => {
-                mutate(d => {
-                  const raw = value.trim()
-                  d.apiId = raw === '' ? null : Number(raw)
-                })
-              }, { type: 'number', ariaLabel: 'api_id' }),
-            }),
-            React.createElement(Field, {
-              label: 'api_hash',
-              control: inputControl('', hasApiHash ? '已设置 · 留空则不修改' : '未设置', value => {
-                mutate(d => {
-                  if (value === '') delete d.apiHash
-                  else d.apiHash = value
-                })
-              }, { type: 'password', ariaLabel: 'api_hash' }),
-            }),
+          React.createElement('div', { className: 'dsh-telegram-api-credentials' },
+            React.createElement('div', { className: 'dsh-telegram-subcard-title' }, 'API 凭据（与上方凭据表单同步）'),
+            React.createElement('div', { className: 'dsh-telegram-help' }, 'api_id 与 api_hash 保存在 DSH 凭据（TG_API_ID / TG_API_HASH），不是行配置；这里和插件行页面上方的凭据表单读写同一份数据。'),
+            rowApiOverride
+              ? React.createElement('div', { className: 'dsh-telegram-banner dsh-telegram-api-override' }, '注意：当前行配置里还固定了 apiId / apiHash 覆盖值，它们优先于 DSH 凭据。要让两处完全一致，请在 profile 的 im-telegram 行配置中删除 apiId / apiHash。')
+              : null,
+            React.createElement(CredentialSection, { ctx }),
           ),
           switchRow('记录卡片与按钮的调试日志', '排查挂载、扫码与设置保存问题时开启。', current.debug === true, next => {
             mutate(d => { d.debug = next })

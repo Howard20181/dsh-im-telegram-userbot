@@ -477,6 +477,45 @@ button.dsh-telegram-danger { color: var(--dsw-alias-state-error-primary, #c93b3b
 .dsh-telegram-advanced[open] > .dsh-telegram-advanced-summary::after { content: '收起'; }
 .dsh-telegram-advanced-body { padding-bottom: 2px; }
 
+.dsh-telegram-api-credentials {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: .5px solid var(--dsw-alias-border-l3, rgba(128, 128, 128, .24));
+}
+
+.dsh-telegram-api-credentials .dsh-telegram-cred {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.dsh-telegram-api-credentials .dsh-telegram-cred-lead {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-telegram-api-credentials .dsh-telegram-cred-state {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.dsh-telegram-api-credentials .dsh-telegram-cred-ok,
+.dsh-telegram-api-credentials .dsh-telegram-cred-error {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.dsh-telegram-api-credentials .dsh-telegram-cred-ok { color: var(--dsw-alias-state-success-primary, #2e7d32); }
+.dsh-telegram-api-credentials .dsh-telegram-cred-error { color: var(--dsw-alias-state-error-primary, #c93b3b); }
+
+.dsh-telegram-banner.dsh-telegram-api-override { margin: 8px 0 0; }
+
 @media (max-width: 560px) {
   .dsh-telegram-settings-scroll { padding: 14px; }
   .dsh-telegram-settings-bar, .dsh-telegram-settings-footer { padding-left: 14px; padding-right: 14px; }

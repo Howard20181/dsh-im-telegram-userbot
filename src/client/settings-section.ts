@@ -37,7 +37,7 @@ export function SettingsSection(props: SectionProps): React.ReactElement {
       headless: true,
       className: 'dsh-telegram-settings-modal',
     },
-      React.createElement(SettingsPanel, { key: 'panel', copy, onClose: () => { setOpen(false) } }),
+      React.createElement(SettingsPanel, { key: 'panel', copy, ctx, onClose: () => { setOpen(false) } }),
     ),
   )
 }
