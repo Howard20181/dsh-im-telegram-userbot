@@ -236,27 +236,58 @@ function withCurrentOption(options: SelectOption[], value: string | undefined, s
 }
 
 /**
- * Render a single-select control styled like the official DSH model settings page.
+ * Render a preference dropdown with the same official `Menu` and trigger treatment the
+ * automatic-review settings page uses for model and reasoning choices.
  * @param props - current value, options and change handler.
- * @returns the select atom.
+ * @returns the trigger + official menu popup.
  */
 function Select(props: {
   value: string
   options: SelectOption[]
   onChange: (value: string) => void
   ariaLabel?: string
+  disabled?: boolean
 }): React.ReactElement {
-  const { value, options, onChange, ariaLabel } = props
-  return React.createElement('select', {
-    className: 'dsh-telegram-select',
-    value,
-    'aria-label': ariaLabel,
-    onChange: (event: { target: { value: string } }) => { onChange(event.target.value) },
-  }, ...options.map(option => React.createElement('option', {
-    key: option.value,
-    value: option.value,
-    disabled: option.disabled === true,
-  }, option.label + (option.disabled ? ' · 当前不可用' : ''))))
+  const { value, options, onChange, ariaLabel, disabled = false } = props
+  const [open, setOpen] = React.useState(false)
+  const selected = options.find(option => option.value === value)
+  const items = options.map(option => {
+    const label = option.label + (option.disabled === true ? ' · 当前不可用' : '')
+    return {
+      id: option.value,
+      disabled: option.disabled === true,
+      label: option.description === undefined
+        ? label
+        : React.createElement('span', { className: 'dsh-telegram-menu-option' },
+          React.createElement('span', null, label),
+          React.createElement('small', { className: 'dsh-telegram-menu-hint' }, option.description),
+        ),
+    }
+  })
+  return React.createElement(ui.Menu, {
+    open: open && !disabled,
+    onClose: () => { setOpen(false) },
+    items,
+    selectedId: value,
+    portal: true,
+    autoFocus: true,
+    align: 'start',
+    minWidthFromAnchor: true,
+    onSelect: (id: string) => { setOpen(false); onChange(id) },
+    anchor: React.createElement('button', {
+      type: 'button',
+      className: 'dsh-telegram-menu-trigger',
+      value,
+      disabled,
+      'aria-label': ariaLabel,
+      'aria-haspopup': 'menu',
+      'aria-expanded': open,
+      onClick: () => { setOpen(!open) },
+    },
+    React.createElement('span', { className: 'dsh-telegram-menu-value' },
+      selected === undefined ? (value || '请选择') : selected.label + (selected.disabled === true ? ' · 当前不可用' : '')),
+    React.createElement(ui.IconChevronDownOutlineRegular, { size: 16 })),
+  })
 }
 
 /**

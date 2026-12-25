@@ -386,7 +386,8 @@ test('the settings entry opens the React settings panel with official controls a
   await mounted.settle()
   assert.ok(mounted.findAll('div').some(node => node.props.className === 'dsh-telegram-settings-modal'))
   assert.ok(mounted.findAll('div').some(node => String(node.props.className).includes('dsh-telegram-settings-view')))
-  assert.ok(mounted.findAll('select').length >= 4)
+  const triggers = mounted.findAll('button').filter(node => node.props['aria-haspopup'] === 'menu')
+  assert.ok(triggers.length >= 4)
   assert.ok(mounted.findAll('input').length >= 4)
   const switches = mounted.findAll('button').filter(node => node.props.role === 'switch')
   assert.ok(switches.length >= 2)
@@ -395,7 +396,7 @@ test('the settings entry opens the React settings panel with official controls a
 
   button(mounted, '关闭').click()
   await mounted.settle()
-  assert.equal(mounted.findAll('select').length, 0)
+  assert.equal(mounted.findAll('button').filter(node => node.props['aria-haspopup'] === 'menu').length, 0)
 })
 
 test('an English page renders the English copy', async () => {

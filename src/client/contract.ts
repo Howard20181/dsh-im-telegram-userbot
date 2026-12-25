@@ -98,6 +98,48 @@ export interface ModalProps {
   children?: ReactNS.ReactNode
 }
 
+/** One selectable row of the official `Menu` dropdown. */
+export interface MenuEntry {
+  /** Value passed to `onSelect` when the row is chosen. */
+  id: string
+  /** Visible row label. */
+  label: ReactNS.ReactNode
+  /** Whether the row cannot be chosen. */
+  disabled?: boolean
+}
+
+/** Props the bundle passes to the official `Menu` popup used by the auto-review-style dropdowns. */
+export interface MenuProps {
+  /** Whether the popup is open. */
+  open: boolean
+  /** Trigger element the menu is anchored to. */
+  anchor: ReactNS.ReactNode
+  /** Rows to show. */
+  items?: readonly MenuEntry[]
+  /** Currently selected row id. */
+  selectedId?: string
+  /** Called with the selected row id. */
+  onSelect?: (id: string) => void
+  /** Called when Escape, outside click, or a selection dismisses the popup. */
+  onClose: () => void
+  /** Render the popup into document.body so overflow does not clip it. */
+  portal?: boolean
+  /** Move focus into the menu when it opens. */
+  autoFocus?: boolean
+  /** Horizontal alignment against the anchor. */
+  align?: 'start' | 'end'
+  /** Make the popup at least as wide as the trigger. */
+  minWidthFromAnchor?: boolean
+}
+
+/** Props of the official chevron icon used by preference triggers. */
+export interface IconProps {
+  /** Icon edge length in pixels. */
+  size?: number
+  /** Extra class for color or layout. */
+  className?: string
+}
+
 /** Props the bundle passes to the primitives' `SettingsSecretField`. */
 export interface SecretFieldProps {
   /** Id of the input, which the primitives pair with their own label. */
@@ -128,6 +170,10 @@ export interface UiPrimitives {
   Switch: ReactNS.ComponentType<SwitchProps>
   /** The centered dialog over a page mask, rendered through a body portal. */
   Modal: ReactNS.ComponentType<ModalProps>
+  /** The official anchored dropdown menu with check/fill selection and full keyboard support. */
+  Menu: ReactNS.ComponentType<MenuProps>
+  /** Chevron icon used by the official preference triggers. */
+  IconChevronDownOutlineRegular: ReactNS.ComponentType<IconProps>
   /** The write-only credential control. */
   SettingsSecretField: ReactNS.ComponentType<SecretFieldProps>
 }

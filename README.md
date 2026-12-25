@@ -239,10 +239,11 @@ userbot 在群里能看到**所有**消息，而 `dsh-im` 只把「私聊」或�
 手填 id 不现实，所以同一份配置有一个网页界面：插件页本行 →「打开设置页」。它读写的是同一条
 准入规则，保存后立刻生效（走 `configEditor`，本行会重建，不需要重启 profile）。
 
-设置面板由 DSH 官方客户端组件渲染：`Modal`、`Button`、`Input`、`Switch` 直接来自
-`@deepseek-ai/dsh-client-ui-primitives/client`，下拉与多行输入沿用官方设计令牌，并采用与 DSH
-模型设置页相同的原生 select 样式和箭头，不再使用 iframe 或 `window.open`。Web 与桌面端行为一致；
-右上角「关闭」、Esc 或点击遮罩即可返回插件页。
+设置面板由 DSH 官方客户端组件渲染：`Modal`、`Button`、`Input`、`Switch`、`Menu` 与 chevron 图标
+直接来自 `@deepseek-ai/dsh-client-ui-primitives/client`，不再使用 iframe 或 `window.open`。下拉框参考
+「自动授权审查」设置页：触发器使用同样的无边框字段按钮与尾部 chevron，选项在官方 `Menu` 浮层中
+展示并带当前项勾选；多行输入沿用官方设计令牌。Web 与桌面端行为一致；右上角「关闭」、Esc 或点击
+遮罩即可返回插件页。
 
 界面按「准入规则 → 通用设置」排列：聊天选择器只列群组/频道，发送者选择器只列用户；已选项显示为
 带名称（或原始 ID）的可移除标签，输入关键字会自动搜索，清空搜索框点「搜索」可列出最近会话与通讯录。

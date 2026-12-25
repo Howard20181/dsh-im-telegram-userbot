@@ -316,6 +316,31 @@ const primitiveUi = {
     'aria-label': props.label,
     onClick: () => { if (typeof props.onChange === 'function') (props.onChange as (next: boolean) => void)(props.checked !== true) },
   }),
+  /** Stands in for the primitives' official `Menu`, showing the anchor and, when open, its rows. */
+  Menu: (props: Record<string, unknown>, runtime: Runtime): Element => {
+    const children: unknown[] = [props.anchor]
+    if (props.open === true && Array.isArray(props.items)) {
+      for (const item of props.items as Array<{ id: string; label: unknown; disabled?: boolean }>) {
+        children.push(runtime.createElement(BUTTON, {
+          key: item.id,
+          role: 'menuitem',
+          type: 'button',
+          disabled: item.disabled === true,
+          onClick: () => {
+            if (typeof props.onSelect === 'function') (props.onSelect as (id: string) => void)(item.id)
+            if (typeof props.onClose === 'function') (props.onClose as () => void)()
+          },
+        }, item.label))
+      }
+    }
+    return runtime.createElement('div', { className: 'dsh-telegram-menu' }, ...children)
+  },
+  /** Stands in for the official chevron icon. */
+  IconChevronDownOutlineRegular: (props: Record<string, unknown>, runtime: Runtime): Element => runtime.createElement('span', {
+    className: 'dsh-telegram-icon',
+    'aria-hidden': 'true',
+    children: '⌄',
+  }),
   /** Stands in for the primitives' portaled `Modal`, rendering its dialog in the tree when open. */
   Modal: (props: Record<string, unknown>, runtime: Runtime): Element => props.open === true
     ? runtime.createElement('div', {
@@ -360,6 +385,8 @@ export function loadClientBundle(globals: Partial<BrowserGlobals> = {}): LoadedC
     Button: (props: Record<string, unknown>) => primitiveUi.Button(props, runtime),
     Input: (props: Record<string, unknown>) => primitiveUi.Input(props, runtime),
     Switch: (props: Record<string, unknown>) => primitiveUi.Switch(props, runtime),
+    Menu: (props: Record<string, unknown>) => primitiveUi.Menu(props, runtime),
+    IconChevronDownOutlineRegular: (props: Record<string, unknown>) => primitiveUi.IconChevronDownOutlineRegular(props, runtime),
     Modal: (props: Record<string, unknown>) => primitiveUi.Modal(props, runtime),
     SettingsSecretField: (props: Record<string, unknown>) => primitiveUi.SettingsSecretField(props, runtime),
   }
