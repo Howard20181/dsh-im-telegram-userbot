@@ -30,6 +30,7 @@ function storedRow(): Record<string, unknown> {
     projectDir: '/srv/dsh',
     logFile: '/srv/dsh/logs/telegram.log',
     richMessages: 'off',
+    logEnabled: false,
     sources: [{ id: 'team', chats: [], users: [], writable: false, store: 'addressed' }],
     debug: false,
   }
@@ -271,6 +272,7 @@ test('a signed-in account reads its configuration without the application hash',
   assert.equal(config.projectDir, '/srv/dsh')
   assert.equal(config.logFile, '/srv/dsh/logs/telegram.log')
   assert.equal(config.richMessages, 'off')
+  assert.equal(config.logEnabled, false)
   assert.equal(config.debug, false)
   assert.deepEqual(config.sources, [{ id: 'team', chats: [], users: [], writable: false, store: 'addressed' }])
   // The hash is the one value the page must never learn; only its presence travels.

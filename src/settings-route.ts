@@ -340,6 +340,7 @@ async function state(deps: SettingsDeps): Promise<Record<string, unknown>> {
       projectDir: config.projectDir ?? '',
       logFile: config.logFile ?? '',
       richMessages: config.richMessages,
+      logEnabled: config.logEnabled,
       debug: config.debug,
       sources: config.sources,
     },
