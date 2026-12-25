@@ -89,9 +89,6 @@ Telegram ──MTProto──▶ @deepseek-ai/cordis-plugin-im-adapter-telegram �
 2. 一条授权：装好后在**插件页本 bundle 页 → `im-telegram` 那一行的「配置」**里点「开始扫码」，
    用手机 Telegram 扫一次；授权以 **grant 记录**的形式写进 DSH 凭据。
 3. DSH 侧已挂载官方 IM 组合包 `@deepseek-ai/dsh-im-bundle`（本适配器只是它下面的一个平台行）。
-4. 与运行时同代的 `@deepseek-ai/dsh-im-telegram-store`（可选 peer，见「安装」一节）；桌面端与
-   Web 端发行版已自带，CLI 或自建 profile 需自行安装。
-
 不需要 Python：整个仓库只有 Node 依赖。
 
 ## 安装
@@ -106,10 +103,11 @@ dsh plugin --profile <profile> add .\dsh-im-telegram-userbot-<version>.tgz
 「链接依赖无法从目标 node_modules 解析 peer 依赖」；tarball 安装后 peer 依赖由 profile 的安装树解析，
 `@deepseek-ai/cordis` 与 IM 内核保持**同一份实例**。
 
-本仓自己的 `node_modules` 只服务于单测（`pnpm install` 装 devDependencies），不参与 profile 运行时。
+本仓的 `node_modules` 提供构建/单测的 devDependencies，也提供插件运行时自己的 `dependencies`（包括内置的
+Telegram store）；正常发布包里这些由包管理器按 `dependencies` 安装，不需要 profile 再手工声明。
 
-包内 `cordis.patch.yml` 插入两个条目：`im-telegram-store`（官方授权与游标存储的服务）与**默认禁用**的
-`im-telegram`。账号属于运维配置，请在 profile 自己的 `cordis.patch.yml` 里启用并填写：
+包内 `cordis.patch.yml` 只插入一个条目：**默认禁用**的 `im-telegram`。账号属于运维配置，请在 profile
+自己的 `cordis.patch.yml` 里启用并填写（store 由插件包自带，不再单独插入行）：
 
 ```yaml
 - id: im-telegram
@@ -487,26 +485,19 @@ node scripts\smoke-adapter.mjs --keep         # 真机冒烟（保留发出的�
 
 发布前仍用打包路径验证：`pnpm pack` 后按 `.tgz` 装一遍，确认发布包的 `files` 集合完整。
 
-**`im-telegram-store` 由运行时装，本包不带。** 本包的 bundle patch 会插入 `im-telegram-store`
-这一行——官方适配器 `inject` 的 `telegram-store` 服务由它提供，缺了适配器会一直等下去。该行的
-模块名在 **profile** 的解析基准上查找，所以这个包及其 peer 必须由 profile 或安装处提供：
+**`im-telegram-store` 随本包安装，不写进 profile 的依赖。** 本包把
+`@deepseek-ai/dsh-im-telegram-store@0.4.0-alpha.1` 声明为自己的运行时 `dependency`，并在插件的
+`apply` 里通过 `ctx.plugin(TelegramStore, {})` 作为子插件挂载；它提供的 `telegram-store` 服务正是官方
+Telegram 适配器等待的服务。`cordis.patch.yml` 只插入本包自己的 `im-telegram` 行，不再插入
+`im-telegram-store` 行，因此 profile 不需要手装 store、credentials、storage 或对齐 Cordis 版本。
+只要用 `plugin_manager install_bundle`（或等价的 bundle 安装）装这一个插件包即可。DSH 官方指引也要求
+不要手写 profile 的 `package.json`/`cordis.patch.yml`，也不要直接在 profile 目录运行 pnpm。
 
-```powershell
-pnpm add '@deepseek-ai/dsh-im-telegram-store@0.4.0-alpha.1' `
-         '@deepseek-ai/dsh-credentials@0.4.0-alpha.1' `
-         '@deepseek-ai/dsh-storage-domain@0.4.0-alpha.1' `
-         '@deepseek-ai/dsh-storage@0.4.0-alpha.1'
-```
-
-本包因此把它声明为**可选 peer** 而不是 `dependency`。曾经是 `dependency`，结果那份副本跟着包走，
-在 `link:` 安装下压过了运行时自带的那份，而它的 peer 钉死了随包发布时的 DSH 版本——DSH 一升级，
-这一行就被启动预检判为不兼容。store 的版本天然属于运行时，不该由本包再持有一份。
-
-本包自己的 `engines.dsh` 设为 `*`，**不限制 DSH 版本**（0.4.0-alpha.1 起 DSH 的清单预检会按它放行，
-并忽略 DSH peer 的版本范围）。但 store 等随运行时安装的 `@deepseek-ai` 包仍应与运行时同代；
-缺包或版本不匹配时 `telegram-store` 服务起不来，插件页的行会显示禁用，本包日志虽打印「已挂载官方适配器」，
-适配器其实停在等 `telegram-store` 的状态，收不到任何消息。这类判定在启动时完成，改完只能重启 profile。
-本包当前验证基准是 DSH 0.4.0-alpha.1（Cordis 4.2.2-alpha.3、Telegram adapter 4.0.3-alpha.3）。
+本包的 `engines.dsh` 设为 `*`，**不限制 DSH 版本**。内置 store 目前的对齐基准是 DSH 0.4.0-alpha.1
+（Cordis 4.2.2-alpha.3、Telegram adapter 4.0.3-alpha.3）；DSH 若再升级这些 `@deepseek-ai` 包，需要
+同步更新本包 `dependencies` 里的 store 版本并发布新版。此前按旧 README 手动写进 profile 的
+`@deepseek-ai/dsh-im-telegram-store` / `dsh-credentials` / `dsh-storage-domain` / `dsh-storage`
+可以直接从 profile 删掉（用 pnpm 或 profile 管理器），本插件不再依赖它们。
 
 排查时直接读插件管理器的操作记录，它记着每次启用时解析到的版本：
 

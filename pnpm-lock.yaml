@@ -11,6 +11,9 @@ importers:
       '@deepseek-ai/cordis-plugin-im-adapter-telegram':
         specifier: ^4.0.3-alpha.3
         version: 4.0.3-alpha.3(@deepseek-ai/cordis-plugin-http@1.6.3-alpha.3(@deepseek-ai/cordis@4.2.2-alpha.3))(@deepseek-ai/cordis-plugin-im-core@5.0.3-alpha.3(@deepseek-ai/cordis@4.2.2-alpha.3))(@deepseek-ai/satori-element@4.0.3-alpha.3)
+      '@deepseek-ai/dsh-im-telegram-store':
+        specifier: 0.4.0-alpha.1
+        version: 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-credentials@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-launch-environment@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)))(@deepseek-ai/dsh-storage-domain@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-storage@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)))
       '@mtcute/core':
         specifier: ^0.32.7
         version: 0.32.9
@@ -27,9 +30,6 @@ importers:
       '@deepseek-ai/cordis-plugin-im-core':
         specifier: 5.0.3-alpha.3
         version: 5.0.3-alpha.3(@deepseek-ai/cordis@4.2.2-alpha.3)
-      '@deepseek-ai/dsh-im-telegram-store':
-        specifier: 0.4.0-alpha.1
-        version: 0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-credentials@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-launch-environment@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)))(@deepseek-ai/dsh-storage-domain@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)(@deepseek-ai/dsh-storage@0.4.0-alpha.1(@deepseek-ai/cordis@4.2.2-alpha.3)))
       '@deepseek-ai/satori-element':
         specifier: 4.0.3-alpha.3
         version: 4.0.3-alpha.3
