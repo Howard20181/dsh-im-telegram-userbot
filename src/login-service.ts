@@ -14,14 +14,15 @@
 
 import { BaseTelegramClient, TelegramClient } from '@mtcute/core/client.js'
 import {
+  MemoryTelegramStore,
   NodeCrypto,
   TelegramStorage,
   createNodePlatform,
   tcpTransport,
 } from '@deepseek-ai/cordis-plugin-im-adapter-telegram'
 
-import { credentialService, resolveApiCredentials, type CredentialConfig, type CredentialService, type ServiceContext } from './credentials.ts'
-import { PENDING_ACCOUNT, STORAGE_LIMITS, createStore, grantKey, userAccountId, writeGrant, type TelegramGrant } from './grant.ts'
+import { resolveApiCredentials, type CredentialConfig, type ServiceContext } from './credentials.ts'
+import { GRANT_PREFIX, PENDING_ACCOUNT, STORAGE_LIMITS, telegramStore, userAccountId, type TelegramGrant } from './grant.ts'
 import type { LeveledLogger } from './log.ts'
 
 /** How long a sign-in waits for the two-step password the page submits before it gives up. */
@@ -169,21 +170,19 @@ export class LoginService {
    * device authorizes this client.
    *
    * @returns the status once the first token is available.
-   * @throws when the credential service is unreachable or the application credentials are missing.
+   * @throws when the official store is unavailable or the application credentials are missing.
    */
   async startQr(): Promise<LoginStatus> {
-    const credentials = credentialService(this.ctx)
-    if (credentials === undefined) throw new Error('凭据服务不可用，无法保存登录')
+    if (telegramStore(this.ctx) === undefined) throw new Error('官方 telegram-store 服务未就绪，无法保存登录')
     const { apiId, apiHash } = await this.#applicationCredentials()
     await this.reset()
     this.state = 'starting'
 
-    const store = createStore(credentials)
+    // A login attempt's grant and tables are scratch state until Telegram confirms the account.
+    // The official store persists the grant only after that, under the account's own key.
+    const store = new MemoryTelegramStore()
     const storage = new TelegramStorage(store, PENDING_ACCOUNT, STORAGE_LIMITS)
     await storage.load()
-    // A previous attempt that was interrupted leaves a grant under the pending key; the client
-    // would treat it as an existing authorization and never ask for a scan.
-    if (storage.authorized) await store.writeGrant(PENDING_ACCOUNT, undefined)
 
     const client = new TelegramClient({
       client: new BaseTelegramClient({
@@ -219,7 +218,7 @@ export class LoginService {
         const userId = Number(me.id)
         if (!Number.isSafeInteger(userId) || userId <= 0) throw new Error('登录成功但账号 id 不可用')
         const account = userAccountId(userId)
-        await this.#settleGrant(storage, account)
+        await this.#settleGrant(storage, store, userId)
         this.me = {
           id: userId,
           username: typeof me.username === 'string' ? me.username : '',
@@ -227,7 +226,7 @@ export class LoginService {
         }
         this.qr = null
         this.state = 'authorized'
-        this.savedTo = `凭据记录 ${grantKey(account)}`
+        this.savedTo = `凭据记录 ${GRANT_PREFIX}${userId}`
         this.logger.info(`[telegram] 新账号已登录（扫码）：${userId} → ${account}`)
       } catch (error) {
         this.qr = null
@@ -288,19 +287,18 @@ export class LoginService {
    * the record moves once `getMe` answers. State tables stay behind: the adapter rebuilds them.
    *
    * @param storage - the attempt's storage, which holds the grant under the pending key.
-   * @param account - the adapter account id of the account that just signed in.
+   * @param pending - the attempt's process-local store.
+   * @param userId - Telegram's numeric id of the account that just signed in.
    * @returns the grant, now stored under `account`.
-   * @throws when the login wrote no grant.
+   * @throws when the official store is unavailable or the login wrote no grant.
    */
-  async #settleGrant(storage: TelegramStorage, account: string): Promise<TelegramGrant> {
+  async #settleGrant(storage: TelegramStorage, pending: MemoryTelegramStore, userId: number): Promise<TelegramGrant> {
     await storage.flush()
-    const credentials = credentialService(this.ctx)
-    if (credentials === undefined) throw new Error('凭据服务不可用，无法保存登录')
-    const store = createStore(credentials)
-    const grant = await store.readGrant(PENDING_ACCOUNT)
+    const store = telegramStore(this.ctx)
+    if (store === undefined) throw new Error('官方 telegram-store 服务未就绪，无法保存登录')
+    const grant = await pending.readGrant(PENDING_ACCOUNT)
     if (grant === undefined) throw new Error('登录没有产生授权记录')
-    await writeGrant(credentials, account, grant)
-    await store.writeGrant(PENDING_ACCOUNT, undefined)
+    await store.writeGrant(userAccountId(userId), grant)
     return grant
   }
 

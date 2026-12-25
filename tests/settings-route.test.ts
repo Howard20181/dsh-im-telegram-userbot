@@ -105,7 +105,7 @@ function mountSettings(options: MountOptions = {}) {
   if (options.webServer ?? true) services.webServer = server
   if ((options.editor ?? 'present') === 'present') services.configEditor = editor
   if (options.editor === 'no-edit') services.configEditor = {}
-  if (options.credentials === 'no-grant') services.credentials = { readRecord: async () => undefined }
+  if (options.credentials === 'no-grant') services['telegram-store'] = { readGrant: async () => undefined }
   const context: SettingsContext = {
     get: (name: string) => services[name],
     ...(options.entry ?? true ? { fiber: { entry: ENTRY } } : {}),

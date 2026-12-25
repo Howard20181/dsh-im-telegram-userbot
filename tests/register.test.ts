@@ -29,12 +29,15 @@ class FakeAccounts extends Service {
 
 /** Stand-in for the harness credential store: references, records and the two update events. */
 class FakeCredentials extends Service {
-  refs = {}
+  static current: FakeCredentials | undefined
 
-  records = new Map()
+  refs: Record<string, string> = {}
+
+  records = new Map<string, any>()
 
   constructor(ctx) {
     super(ctx, 'credentials')
+    FakeCredentials.current = this
   }
 
   async resolve(ref) {
@@ -71,6 +74,15 @@ class FakeCredentials extends Service {
 
   async deleteRecord(key) {
     this.records.delete(key)
+  }
+
+  /**
+   * Report that one stored record changed, as the credential service does after a write.
+   *
+   * @param key - record address that changed.
+   */
+  emitRecordUpdated(key: any): void {
+    this.ctx.emit('credentials/record-updated', key)
   }
 
 }
@@ -114,9 +126,16 @@ async function until(check, timeoutMs = 3000) {
 async function mountCard(prepared, pin) {
   const ctx = new Context()
   await ctx.plugin(FakeCredentials)
-  const store = ctx.get('credentials')
+  const store = FakeCredentials.current
+  if (store === undefined) throw new Error('fake credential service did not mount')
   for (const [key, record] of prepared.records) store.records.set(key, record)
   store.refs = { ...prepared.refs }
+  const telegram = new Map()
+  for (const [key, record] of prepared.records) {
+    const match = /^im-telegram-store\/user-(\d+)$/.exec(key)
+    if (match !== null && record.kind === 'grant') telegram.set(`telegram:user:${match[1]}`, record.payload)
+  }
+  ctx.provide('telegram-store', { readGrant: async account => telegram.get(account) })
   const bot = {
     ctx,
     config: rowConfig(pin),
@@ -247,7 +266,7 @@ test('a grant written after the card mounted shows up', async () => {
   try {
     await until(() => card.registration.source.accounts().length === 0)
     card.credentials.records.set('im-telegram-store/user-42', { kind: 'grant', payload: { v: 1, keys: {}, kv: {} } })
-    card.credentials.ctx.emit('credentials/record-updated', 'im-telegram-store/user-42')
+    card.credentials.emitRecordUpdated('im-telegram-store/user-42')
     await until(() => card.registration.source.accounts().length === 1)
     assert.deepEqual(card.registration.source.accounts(), [{ id: '42', active: true }])
   } finally {

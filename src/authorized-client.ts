@@ -10,14 +10,15 @@
 
 import { BaseTelegramClient, TelegramClient } from '@mtcute/core/client.js'
 import {
+  MemoryTelegramStore,
   NodeCrypto,
   TelegramStorage,
   createNodePlatform,
   tcpTransport,
 } from '@deepseek-ai/cordis-plugin-im-adapter-telegram'
 
-import { credentialService, resolveApiCredentials, type CredentialConfig, type ServiceContext } from './credentials.ts'
-import { STORAGE_LIMITS, authKeyOf, createStore, homeDcOf, readGrant, userAccountId } from './grant.ts'
+import { resolveApiCredentials, type CredentialConfig, type ServiceContext } from './credentials.ts'
+import { STORAGE_LIMITS, authKeyOf, homeDcOf, telegramStore, userAccountId } from './grant.ts'
 import type { LeveledLogger } from './log.ts'
 
 /** How the one-off client talks to Telegram. */
@@ -35,7 +36,7 @@ export interface AuthorizedClientOptions {
  * The client is destroyed when the callback settles, including when it throws: the storage saves
  * the grant it read and the connection closes, so a caller never leaves a socket behind.
  *
- * @param ctx - plugin context providing `credentials`.
+ * @param ctx - plugin context providing the official `telegram-store` service.
  * @param config - row configuration, for the application credentials.
  * @param account - Telegram user id as a decimal string.
  * @param logger - logger the MTProto client reports through.
@@ -53,16 +54,16 @@ export async function withAuthorizedClient<T>(
   run: (client: TelegramClient) => Promise<T>,
   options: AuthorizedClientOptions = {},
 ): Promise<T> {
-  const credentials = credentialService(ctx)
-  if (credentials === undefined) {
-    throw new Error('当前 profile 没有挂载 DSH 凭据服务，无法检查账号')
+  const store = telegramStore(ctx)
+  if (store === undefined) {
+    throw new Error('当前 profile 没有提供官方 telegram-store 服务（需要 DSH 凭据服务与 storageDomain），无法检查账号')
   }
   const api = await resolveApiCredentials(ctx, config)
   if (api.apiId === undefined || api.apiHash === undefined) {
     throw new Error('缺少 api_id / api_hash：在插件页本行点「配置」填一次')
   }
   const id = userAccountId(Number(account))
-  const grant = await readGrant(credentials, id)
+  const grant = await store.readGrant(id)
   if (grant === undefined) throw new Error(`凭据里没有账号 ${account} 的授权记录`)
   // A record without a home data center or its key cannot authorize anything; reading it as a
   // refusal here keeps the caller from opening a connection that could only fail.
@@ -70,7 +71,11 @@ export async function withAuthorizedClient<T>(
   if (dc === undefined || authKeyOf(grant, dc.id) === undefined) {
     throw new Error(`账号 ${account} 的授权记录没有可用的主数据中心或密钥`)
   }
-  const storage = new TelegramStorage(createStore(credentials), id, STORAGE_LIMITS)
+  // The one-off client must not write its scratch tables over the adapter's durable cursors and
+  // peer cache, so its storage is the adapter's memory store seeded with the official grant.
+  const memory = new MemoryTelegramStore()
+  await memory.writeGrant(id, grant)
+  const storage = new TelegramStorage(memory, id, STORAGE_LIMITS)
   // Without this the storage reports itself unauthorized and the client would ask for a login.
   await storage.load()
   const client = new TelegramClient({

@@ -22,6 +22,7 @@ import { Document, Long, Message, PeersIndex } from '@mtcute/core'
 import type { tl, UploadedFile } from '@mtcute/core'
 import { BaseTelegramClient, TelegramClient } from '@mtcute/core/client.js'
 import {
+  MemoryTelegramStore,
   NodeCrypto,
   TelegramStorage,
   createNodePlatform,
@@ -30,7 +31,7 @@ import {
 
 import type { DescribedEntity, DescribedMedia, DescribedMessage, DescribedSender } from '../lib/described.js'
 import { parseCredentialRefs, resolveApiCredentialsForScript } from '../lib/credentials.js'
-import { STORAGE_LIMITS, GRANT_PREFIX, createStore, grantKey, userAccountId } from '../lib/grant.js'
+import { GRANT_PREFIX, STORAGE_LIMITS, userAccountId } from '../lib/grant.js'
 import { ACTIVE_ACCOUNT_REF } from '../lib/selection.js'
 import { assertAttachmentFits, MAX_ATTACHMENT_BYTES, PROBE_DOWNLOAD_LIMIT_BYTES } from '../lib/telegram-format.js'
 
@@ -381,39 +382,18 @@ export function resolveAccount(): { id: string, userId: number, grant: any } {
 }
 
 /**
- * A process-local credential service over the grant read from the document.
+ * A process-local official store seeded with the grant read from the document.
  *
- * `createStore` writes a grant back when mtcute records a new authorization key; here those writes
- * stay in this process, so a read-only run never rewrites the credential document.
+ * The script never writes DSH credentials: grant or table writes made by mtcute stay in this
+ * process-local {@link MemoryTelegramStore}.
  *
  * @param account - the adapter account id and its grant.
- * @returns the service the store reads.
+ * @returns the store the adapter's storage reads.
  */
-export function createCredentialService(account: { id: string, grant: any }): any {
-  const records = new Map<string, any>([[grantKey(account.id), { kind: 'grant', payload: account.grant }]])
-  return {
-    async readRecord(key: string) {
-      return records.get(key)
-    },
-    async modifyRecord(key: string, mutate: (current: any) => Promise<any>) {
-      const next = await mutate(records.get(key))
-      if (next !== undefined) records.set(key, next)
-      return records.get(key)
-    },
-    async deleteRecord(key: string) {
-      records.delete(key)
-    },
-    async resolve() {
-      return undefined
-    },
-    async describe() {
-      return { writable: false }
-    },
-    async set() {
-      throw new Error('脚本不写 DSH 凭据')
-    },
-    async unset() {},
-  }
+export async function createScriptStore(account: { id: string, grant: any }): Promise<MemoryTelegramStore> {
+  const store = new MemoryTelegramStore()
+  await store.writeGrant(account.id, account.grant)
+  return store
 }
 
 /** Where mtcute's log lines go: a refused call must not print a stack trace of someone else's. */
@@ -1413,7 +1393,7 @@ export async function connectTelegram(): Promise<TelegramReader> {
     throw new Error('缺少 api_id / api_hash：在插件页的 Telegram 卡片填一次（凭据 TG_API_ID / TG_API_HASH），或设置 DSH_TG_API_ID / DSH_TG_API_HASH')
   }
   const account = resolveAccount()
-  const storage = new TelegramStorage(createStore(createCredentialService(account)), account.id, STORAGE_LIMITS)
+  const storage = new TelegramStorage(await createScriptStore(account), account.id, STORAGE_LIMITS)
   // Without this the storage reports itself unauthorized and the client would ask for a login.
   await storage.load()
   const client = new TelegramClient({

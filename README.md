@@ -52,7 +52,7 @@ Telegram ──MTProto──▶ @deepseek-ai/cordis-plugin-im-adapter-telegram �
 | `src/index.ts` | 本行的插件入口：`apply` 选账号、导出会话串、挂官方适配器，并注册卡片与扫码面板 |
 | `src/selection.ts` | 这一行跑哪个账号：grant 记录枚举、`TG_ACTIVE_ACCOUNT`、行配置 `account` 的优先顺序 |
 | `src/session-string.ts` | grant → mtcute 会话串（离线转换，适配器用它命名账号 `telegram:user:<id>`） |
-| `src/grant.ts` | grant 记录读写（`im-telegram-store/user-<id>`）、主数据中心与密钥解析 |
+| `src/grant.ts` | 官方 grant 类型与服务获取、主数据中心与密钥解析（不直接读写凭据记录） |
 | `src/probe.ts` | 「检查」用的一次性官方客户端：授权 grant、`getMe()`、销毁 |
 | `src/accounts.ts` | 插件页卡片背后的账号目录：列 grant 记录、切换、监听凭据变更 |
 | `src/account.ts` | 插件页卡片本身：状态、按钮、操作 |
@@ -137,12 +137,19 @@ Telegram store）；正常发布包里这些由包管理器按 `dependencies` �
 
 | 写到哪 | 内容 | 谁用 |
 |---|---|---|
-| 凭据记录 `im-telegram-store/user-<id>` | 官方适配器的 grant（各数据中心授权密钥 + `dc_main` / `current_user`） | 官方适配器（经 `im-telegram-store` 服务）与本包的会话串转换 |
+| 凭据记录 `im-telegram-store/user-<id>` | 官方适配器的 grant（各数据中心授权密钥 + `dc_main` / `current_user`） | 官方 `im-telegram-store` 服务（写入、校验与读回）；官方适配器与本包的会话串转换 |
 
 登录完成后回插件页卡片点「检查」：卡片会拿这份 grant 开一个一次性客户端 `getMe()`，
 成功的显示「已连接 <名字>」与 `@username`，失败的把原因写在卡片上。
 扫码面板跑在 DSH 自己的 webServer 上（`/telegram-userbot/login`），所以不需要任何单独端口，
 也不需要另开页面。
+
+grant 的持久化完全交给官方 `@deepseek-ai/dsh-im-telegram-store`：扫码中的临时授权保存在官方
+适配器导出的 `MemoryTelegramStore` 中，Telegram 确认账号后才调用官方 `telegram-store` 服务的
+`writeGrant` 落盘；适配器、账号检查和工具查询都通过同一个官方服务 `readGrant` 读取，
+一次性客户端也使用内存 store 保存临时表，不会覆盖正式适配器的游标和 peer 缓存。本插件只保留
+官方 store 未提供的部分：扫码登录流程、账号目录枚举（按官方记录前缀读凭据键列表）和 mtcute
+session string 的离线转换。
 
 ### API 凭据
 
@@ -495,6 +502,10 @@ node scripts\smoke-adapter.mjs --keep         # 真机冒烟（保留发出的�
 install_bundle`（或等价的 bundle 安装）装这一个插件包即可。这与官方 `@deepseek-ai/dsh-im-bundle` 的
 组织方式一致：运行时插件都放在 bundle 自己的 `dependencies`，由 bundle 的 patch 插入对应行。DSH
 官方指引也要求不要手写 profile 的 `package.json`/`cordis.patch.yml`，也不要直接在 profile 目录运行 pnpm。
+
+运行时也不再自己实现凭据存储：grant 的写入、读回和 schema 校验都由官方 `telegram-store` 服务完成，
+本插件只通过它取 grant，并只在展示与账号目录处使用官方记录键格式。官方 store 没有公开账号枚举接口，
+所以账号目录仍读取凭据服务的记录键列表。
 
 本包的 `engines.dsh` 设为 `*`，**不限制 DSH 版本**。内置 store 目前的对齐基准是 DSH 0.4.0-alpha.1
 （Cordis 4.2.2-alpha.3、Telegram adapter 4.0.3-alpha.3）；DSH 若再升级这些 `@deepseek-ai` 包，需要

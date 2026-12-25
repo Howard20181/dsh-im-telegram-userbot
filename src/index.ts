@@ -18,8 +18,8 @@ import OfficialBot, { type TelegramConfig } from '@deepseek-ai/cordis-plugin-im-
 
 import { registerAccount } from './account.ts'
 import type { RowConfig } from './config.ts'
-import { credentialService, resolveApiCredentials } from './credentials.ts'
-import { readGrant, userAccountId } from './grant.ts'
+import { resolveApiCredentials, type ResolvedApiCredentials } from './credentials.ts'
+import { telegramStore, userAccountId, type TelegramStore } from './grant.ts'
 import { FileLogger } from './log.ts'
 import { LoginService } from './login-service.ts'
 import { registerLoginRoutes } from './login-route.ts'
@@ -143,9 +143,9 @@ export async function apply(ctx: Context, config: RowConfig): Promise<void> {
   const authorize = async (): Promise<string | null> => {
     const id = await selectAccount(ctx, resolved).catch(() => null)
     if (id === null) return null
-    const credentials = credentialService(ctx)
-    if (credentials === undefined) return null
-    const grant = await readGrant(credentials, userAccountId(Number(id))).catch(() => undefined)
+    const store = telegramStore(ctx)
+    if (store === undefined) return null
+    const grant = await store.readGrant(userAccountId(Number(id))).catch(() => undefined)
     return grant === undefined ? null : id
   }
   // The settings page edits this row's own configuration, so it registers whether or not an account
@@ -181,8 +181,38 @@ export async function apply(ctx: Context, config: RowConfig): Promise<void> {
     logger.warn('[telegram] 凭据里没有确定的 Telegram 账号，未挂载适配器：先在插件页本行扫码登录')
     return
   }
-  const credentials = credentialService(ctx)
-  const grant = credentials === undefined ? undefined : await readGrant(credentials, userAccountId(Number(accountId)))
+  // Grants and state live in the official store row this bundle's patch inserts. The adapter
+  // mounts once that service exists, and the store is its only source of grants.
+  ctx.inject(['telegram-store'], scope => {
+    const store = telegramStore(scope)
+    if (store === undefined) return
+    logger.info(`[telegram] telegram-store 已就绪：账号 ${accountId} 可以连接`)
+    void mountOfficialBot(scope, store, resolved, api, accountId, logger).catch(error => {
+      logger.warn(`[telegram] 挂载官方适配器失败：${messageOf(error)}`)
+    })
+  })
+}
+
+/**
+ * Read the selected account's grant from the official store and mount the adapter for it.
+ *
+ * @param ctx - context providing `telegram-store`.
+ * @param store - the mounted official store service.
+ * @param config - resolved row configuration.
+ * @param api - the application credential pair.
+ * @param accountId - Telegram user id the row runs.
+ * @param logger - logger with `info` and `warn`.
+ * @returns resolves once the adapter and the admission rules are handed to their seams.
+ */
+async function mountOfficialBot(
+  ctx: Context,
+  store: TelegramStore,
+  config: ResolvedConfig,
+  api: ResolvedApiCredentials,
+  accountId: string,
+  logger: FileLogger,
+): Promise<void> {
+  const grant = await store.readGrant(userAccountId(Number(accountId)))
   if (grant === undefined) {
     logger.warn(`[telegram] 账号 ${accountId} 没有授权记录，未挂载适配器：先在插件页本行扫码登录`)
     return
@@ -199,19 +229,13 @@ export async function apply(ctx: Context, config: RowConfig): Promise<void> {
     apiId: api.apiId,
     apiHash: api.apiHash,
     account: { type: 'user', session },
-    richMessages: resolved.richMessages,
+    richMessages: config.richMessages,
   } as TelegramConfig
-  // Not awaited: the adapter waits for `satori`, `http` and `telegram-store`, and awaiting a fiber
-  // that is still waiting for a service would hold this plugin for as long as that service is
-  // missing. The adapter loads in the background and reports its own failures.
+  // Not awaited: the adapter also waits for `satori` and `http`, and its fiber reports its own
+  // failures. `telegram-store` is already present on this context.
   ctx.plugin(OfficialBot, mounted)
   logger.info(`[telegram] 已挂载官方适配器：账号 ${accountId}`)
-  // The adapter connects only once `telegram-store` exists; the store row this bundle's patch
-  // inserts provides it from our own dependency tree.
-  ctx.inject(['telegram-store'], () => {
-    logger.info(`[telegram] telegram-store 已就绪：账号 ${accountId} 可以连接`)
-  })
-  provideSources(ctx, resolved, accountId, logger)
+  provideSources(ctx, config, accountId, logger)
 }
 
 /**

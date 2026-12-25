@@ -17,7 +17,7 @@ DSH 界面里亲手填写或扫描。本技能只负责操作和查证，不索�
 - 需要 DSH 桌面端或 Web 端，并且 profile 已启用官方 IM 组合包 `@deepseek-ai/dsh-im-bundle`（桌面端与 Web 端
   发行版自带）。在 DSH 里用 `plugin_manager` 的 `list_bundles` 查；没有就先把它是启用的，否则 `im-telegram`
   行没有可挂靠的 `dsh-im`。
-- 该插件当前可用于 npm 的版本要求 **≥ 0.34.2**（兼容 DSH 0.4 的最新版；全部工具、`telegram-read` 与本安装技能齐全）。不要装 0.34.1 或更早的包。
+- 该插件当前可用于 npm 的版本要求 **≥ 0.34.3**（兼容 DSH 0.4 的最新版；全部工具、`telegram-read` 与本安装技能齐全）。不要装 0.34.2 或更早的包。
 - 如果手上有 `plugin_manager` 工具（DSH 桌面端/Web 会话通常有），优先用它；否则用终端里的 `dsh plugin`
   命令。两条路都走 profile 的正常安装流程，不要手动改 profile 的 `node_modules`。
 
@@ -26,11 +26,11 @@ DSH 界面里亲手填写或扫描。本技能只负责操作和查证，不索�
 先在 `plugin_manager` 调 `action: "list_bundles"`（可加 `target` 过滤），确认 `dsh-im-telegram-userbot` 是否
 已经装过、装的是哪个 `version` 和 `source`：
 
-- 已装且版本 ≥ 0.34.2：跳到第 2 步，不重复安装。
+- 已装且版本 ≥ 0.34.3：跳到第 2 步，不重复安装。
 - 未装：调 `plugin_manager`：
 
   ```json
-  { "action": "install_bundle", "target": "dsh-im-telegram-userbot@0.34.2" }
+  { "action": "install_bundle", "target": "dsh-im-telegram-userbot@0.34.3" }
   ```
 
   若返回里出现 `pendingBuilds`，先向用户说明并征得同意，再带 `approvedBuilds` 重试；不要自作主张批准安装脚本。
@@ -40,7 +40,7 @@ DSH 界面里亲手填写或扫描。本技能只负责操作和查证，不索�
   桌面端通常是 `desktop`）：
 
   ```powershell
-  dsh plugin --profile <profile> add dsh-im-telegram-userbot@0.34.2
+  dsh plugin --profile <profile> add dsh-im-telegram-userbot@0.34.3
   ```
 
   成功的安装要修改该 profile 的依赖与 bundle 列表，随后**重启对应 profile** 才会加载新 bundle。
@@ -83,8 +83,9 @@ DSH 0.4 会按本 bundle 的位置解析它，profile 不需要额外安装 stor
 插件页 → 本 bundle 页的 Telegram 卡片（`im-telegram` 行附近）→ 点「开始扫码」，面板在
 `/telegram-userbot/login`。请用户在手机 Telegram 的「设置 → 设备 → 扫描二维码」里扫面板上的码。
 
-登录成功后写入一条 grant 记录 `im-telegram-store/user-<数字id>`（在 DSH 凭据存储里）；同一处还可能保存
-`TG_ACTIVE_ACCOUNT=<数字id>` 作为当前账号。点卡片上的「检查」，应显示「已连接 <名字>」与 `@username`。
+登录成功后由官方 `im-telegram-store` 服务写入一条 grant 记录 `im-telegram-store/user-<数字id>`（在 DSH
+凭据存储里）；同一处还可能保存 `TG_ACTIVE_ACCOUNT=<数字id>` 作为当前账号。点卡片上的「检查」，应显示
+「已连接 <名字>」与 `@username`。
 **填过 api 凭据或第一次登录后，重启这个 profile**，让适配器用新凭据和授权重新开始。
 
 ## 5. 配准入规则（不配就收不到任何消息）
@@ -132,7 +133,7 @@ DSH 0.4 会按本 bundle 的位置解析它，profile 不需要额外安装 stor
    - 返回会话行（id/kind/标题/未读数/t.me 标识）→ 装好且已授权。
    - 报「还没有登录 Telegram 账号：先在插件页本行完成扫码登录」→ 回第 4 步。
    - 报「缺少 api_id / api_hash…」→ 回第 3 步。
-   - 报「当前 profile 没有挂载 DSH 凭据服务」→ profile 缺凭据服务，不是本插件的问题。
+   - 报「当前 profile 没有提供官方 telegram-store 服务」→ profile 缺凭据服务，或 `im-telegram-store` 行没有激活/加载，先看该行日志与 `list_plugins`。
    - 工具根本不出现在工具列表 → 检查 `include:im-telegram` 是否活跃、是否已重启 profile。
 3. 随包技能应出现在技能目录：`telegram-read`（读消息与代回的工作流）和本技能。用 `skill` 工具加载
    `telegram-read`，来源应是 provider `runtime`；若没有，重启 profile 再看。无需任何手工复制

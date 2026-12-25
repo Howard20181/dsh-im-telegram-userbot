@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { grantKey, homeDcOf, isGrant, userAccountId, type TelegramGrant } from '../lib/grant.js'
+import { homeDcOf, userAccountId, type TelegramGrant } from '../lib/grant.js'
 import { sessionStringFromGrant } from '../lib/session-string.js'
 import { LoginService } from '../lib/login-service.js'
 import { readStringSession, serializeBasicDcOption } from '@mtcute/core/utils.js'
@@ -49,14 +49,8 @@ test('an IPv6 home data center yields nothing: the session format is IPv4 only',
   assert.equal(homeDcOf(grant), undefined)
 })
 
-test('an account id is a user account id and keys the grant record', () => {
+test('an account id is a user account id', () => {
   assert.equal(userAccountId(1000000001), 'telegram:user:1000000001')
-  assert.equal(grantKey('telegram:user:1000000001'), 'im-telegram-store/user-1000000001')
-  assert.throws(() => grantKey('telegram:default'), /not a user account id/)
-})
-
-test('a login in progress keys its grant under the pending record', () => {
-  assert.equal(grantKey('telegram:pending'), 'im-telegram-store/pending')
 })
 
 test('a grant becomes the session string the official adapter names an account by', () => {
@@ -76,13 +70,6 @@ test('a grant without a usable data center yields no session string', () => {
   assert.equal(sessionStringFromGrant(makeGrant(), 0), undefined)
 })
 
-test('only a version 1 grant with both maps is accepted', () => {
-  assert.equal(isGrant(makeGrant()), true)
-  assert.equal(isGrant({ v: 2, keys: {}, kv: {} }), false)
-  assert.equal(isGrant({ v: 1, keys: {}, kv: 'no' }), false)
-  assert.equal(isGrant(null), false)
-})
-
 test('an attempt reports its phase and never invents an account', () => {
   const service = new LoginService({}, { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} })
   const status = service.status()
@@ -94,4 +81,9 @@ test('an attempt reports its phase and never invents an account', () => {
 test('a password is refused when the attempt is not asking for one', async () => {
   const service = new LoginService({}, { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} })
   await assert.rejects(() => service.submitPassword('secret'), /不需要两步验证密码/)
+})
+
+test('a QR login refuses before scanning when the official telegram-store is not mounted', async () => {
+  const service = new LoginService({}, { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }, { get: () => undefined })
+  await assert.rejects(() => service.startQr(), /telegram-store/)
 })

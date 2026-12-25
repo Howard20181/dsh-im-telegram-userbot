@@ -25,9 +25,8 @@ import Satori, { Status, h } from '@deepseek-ai/cordis-plugin-im-core'
 import TelegramBot, { type TelegramConfig } from '@deepseek-ai/cordis-plugin-im-adapter-telegram'
 
 import { resolveApiCredentialsForScript } from '../lib/credentials.js'
-import { createStore } from '../lib/grant.js'
 import { sessionStringFromGrant } from '../lib/session-string.js'
-import { createCredentialService, resolveAccount } from './mtcute-client.mjs'
+import { createScriptStore, resolveAccount } from './mtcute-client.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const DEFAULT_CHAT = '-1001234567890'
@@ -79,9 +78,9 @@ const created = []
 try {
   await ctx.plugin(Http, { timeout: 120_000 })
   await ctx.plugin(Satori)
-  // The adapter stores the account's peer cache and callbacks through `telegram-store`; outside a
-  // profile this process-local store hands it the grant and keeps everything else in memory.
-  ctx.provide('telegram-store', createStore(createCredentialService(account)))
+  // The adapter persists the account's grant, peer cache and callbacks through `telegram-store`;
+  // outside a profile the official memory store keeps all of it in this process.
+  ctx.provide('telegram-store', await createScriptStore(account))
   await ctx.plugin(TelegramBot, config)
   const bot = await waitOnline(ctx)
   console.log(`online as ${bot.sid} (id=${bot.id})`)
