@@ -15,7 +15,6 @@ import { fileURLToPath } from 'node:url'
 
 import type { Context } from '@deepseek-ai/cordis'
 import OfficialBot, { type TelegramConfig } from '@deepseek-ai/cordis-plugin-im-adapter-telegram'
-import * as TelegramStore from '@deepseek-ai/dsh-im-telegram-store'
 
 import { registerAccount } from './account.ts'
 import type { RowConfig } from './config.ts'
@@ -131,9 +130,6 @@ export async function apply(ctx: Context, config: RowConfig): Promise<void> {
   const resolved = resolveRow(config)
   // One file the operator can tail: a protocol failure has no other trace in a profile.
   const logger = new FileLogger(resolved.logFile, ctx.logger)
-  // The Telegram store is a dependency of this package, so it travels with the plugin instead of
-  // being required as a separate profile dependency whose version drifts from the running DSH.
-  ctx.plugin(TelegramStore, {})
   // The row's configuration page scans the QR code this login produces.
   const login = new LoginService(resolved, logger, ctx)
   // The page server mounts on its own schedule, so the routes wait for it instead of asking once:
@@ -210,7 +206,8 @@ export async function apply(ctx: Context, config: RowConfig): Promise<void> {
   // missing. The adapter loads in the background and reports its own failures.
   ctx.plugin(OfficialBot, mounted)
   logger.info(`[telegram] 已挂载官方适配器：账号 ${accountId}`)
-  // The adapter connects only once `telegram-store` exists; the store mounted above provides it.
+  // The adapter connects only once `telegram-store` exists; the store row this bundle's patch
+  // inserts provides it from our own dependency tree.
   ctx.inject(['telegram-store'], () => {
     logger.info(`[telegram] telegram-store 已就绪：账号 ${accountId} 可以连接`)
   })

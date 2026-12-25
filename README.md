@@ -103,11 +103,12 @@ dsh plugin --profile <profile> add .\dsh-im-telegram-userbot-<version>.tgz
 「链接依赖无法从目标 node_modules 解析 peer 依赖」；tarball 安装后 peer 依赖由 profile 的安装树解析，
 `@deepseek-ai/cordis` 与 IM 内核保持**同一份实例**。
 
-本仓的 `node_modules` 提供构建/单测的 devDependencies，也提供插件运行时自己的 `dependencies`（包括内置的
+本仓的 `node_modules` 提供构建/单测的 devDependencies，也提供插件运行时自己的 `dependencies`（包括
 Telegram store）；正常发布包里这些由包管理器按 `dependencies` 安装，不需要 profile 再手工声明。
 
-包内 `cordis.patch.yml` 只插入一个条目：**默认禁用**的 `im-telegram`。账号属于运维配置，请在 profile
-自己的 `cordis.patch.yml` 里启用并填写（store 由插件包自带，不再单独插入行）：
+包内 `cordis.patch.yml` 插入两个条目：`im-telegram-store`（授权与游标存储，从本包自己的
+`dependencies` 解析）与**默认禁用**的 `im-telegram`。账号属于运维配置，请在 profile 自己的
+`cordis.patch.yml` 里启用并填写：
 
 ```yaml
 - id: im-telegram
@@ -486,12 +487,14 @@ node scripts\smoke-adapter.mjs --keep         # 真机冒烟（保留发出的�
 发布前仍用打包路径验证：`pnpm pack` 后按 `.tgz` 装一遍，确认发布包的 `files` 集合完整。
 
 **`im-telegram-store` 随本包安装，不写进 profile 的依赖。** 本包把
-`@deepseek-ai/dsh-im-telegram-store@0.4.0-alpha.1` 声明为自己的运行时 `dependency`，并在插件的
-`apply` 里通过 `ctx.plugin(TelegramStore, {})` 作为子插件挂载；它提供的 `telegram-store` 服务正是官方
-Telegram 适配器等待的服务。`cordis.patch.yml` 只插入本包自己的 `im-telegram` 行，不再插入
-`im-telegram-store` 行，因此 profile 不需要手装 store、credentials、storage 或对齐 Cordis 版本。
-只要用 `plugin_manager install_bundle`（或等价的 bundle 安装）装这一个插件包即可。DSH 官方指引也要求
-不要手写 profile 的 `package.json`/`cordis.patch.yml`，也不要直接在 profile 目录运行 pnpm。
+`@deepseek-ai/dsh-im-telegram-store@0.4.0-alpha.1` 声明为自己的运行时 `dependency`，并在
+`cordis.patch.yml` 里插入 `im-telegram-store` 行。DSH 0.4 加载 bundle 补丁插入的行时，会按该 bundle
+的 `package.json` 所在位置解析（`routeBundlePlugin`），所以这一行以及它的 peer 都从本包自己的 pnpm
+依赖树解析，不落到 profile 上；`telegram-store` 服务由该行提供，官方 Telegram 适配器等待的正是它。
+因此 profile 不需要手装 store、credentials、storage 或对齐 Cordis 版本，只要用 `plugin_manager
+install_bundle`（或等价的 bundle 安装）装这一个插件包即可。这与官方 `@deepseek-ai/dsh-im-bundle` 的
+组织方式一致：运行时插件都放在 bundle 自己的 `dependencies`，由 bundle 的 patch 插入对应行。DSH
+官方指引也要求不要手写 profile 的 `package.json`/`cordis.patch.yml`，也不要直接在 profile 目录运行 pnpm。
 
 本包的 `engines.dsh` 设为 `*`，**不限制 DSH 版本**。内置 store 目前的对齐基准是 DSH 0.4.0-alpha.1
 （Cordis 4.2.2-alpha.3、Telegram adapter 4.0.3-alpha.3）；DSH 若再升级这些 `@deepseek-ai` 包，需要
