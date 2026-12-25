@@ -34,6 +34,7 @@ export interface Copy {
   loginDone: string
   loginFailed: string
   settingsTitle: string
+  settingsDialogTitle: string
   settingsLead: string
   settingsOpen: string
   settingsClose: string
@@ -68,6 +69,7 @@ const ZH: Copy = {
   loginSubmit: '提交',
   loginCancel: '取消',
   settingsTitle: '准入与行为',
+  settingsDialogTitle: 'Telegram 设置',
   settingsLead: '注册哪些聊天、放行哪些发送者、消息交给谁回答，以及富消息与调试开关。聊天和发送者从 Telegram 里选，不用填 id。',
   settingsOpen: '打开设置页',
   settingsClose: '关闭',
@@ -106,6 +108,7 @@ const EN: Copy = {
   loginDone: 'Signed in',
   loginFailed: 'Sign-in failed',
   settingsTitle: 'Admission and behavior',
+  settingsDialogTitle: 'Telegram settings',
   settingsLead: 'Which chats are admitted, which senders may speak, who answers them, plus rich messages and debug logging. Chats and senders are picked from Telegram, so no id has to be typed.',
   settingsOpen: 'Open settings',
   settingsClose: 'Close',

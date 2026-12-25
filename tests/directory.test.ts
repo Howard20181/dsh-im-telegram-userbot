@@ -74,12 +74,12 @@ test('a supergroup carries a channel id and the same mark', async () => {
   assert.equal(entries[0]?.group, true)
 })
 
-test('an empty query answers the address book and the recent chats, address book first', async () => {
+test('an empty query answers the address book and the recent chats, alternating people and chats', async () => {
   const { entries, calls } = await search({
     contacts: [rawUser(1, { firstName: 'Ann' }), rawUser(2, { firstName: 'Bob' })],
     dialogs: [rawChat(300, 'Team'), rawChannel(400, 'News')],
   })
-  assert.deepEqual(entries.map(entry => entry.id), ['1', '2', '-300', '-1000000000400'])
+  assert.deepEqual(entries.map(entry => entry.id), ['1', '-300', '2', '-1000000000400'])
   assert.equal(calls.contacts, 1)
   assert.deepEqual(calls.dialogLimits, [25])
   assert.deepEqual(calls.searches, [])
@@ -94,7 +94,7 @@ test('an empty query drops repeated peers and stops at the limit', async () => {
     '',
     2,
   )
-  assert.deepEqual(entries.map(entry => entry.id), ['1', '2'])
+  assert.deepEqual(entries.map(entry => entry.id), ['1', '-300'])
 })
 
 test('a query of only spaces is answered like an empty one', async () => {

@@ -68,10 +68,16 @@ async function browse(client: TelegramClient, limit: number): Promise<DirectoryE
     client.getContacts().catch(() => []),
     collectDialogs(client, limit).catch(() => []),
   ])
-  return unique([
-    ...contacts.map(userEntry),
-    ...dialogs.map(peerEntry),
-  ]).slice(0, limit)
+  const people = contacts.map(userEntry).filter((entry): entry is DirectoryEntry => entry !== undefined)
+  const chats = dialogs.map(peerEntry).filter((entry): entry is DirectoryEntry => entry !== undefined)
+  // Alternate people and chats so a long address book does not fill the page and hide every recent
+  // conversation (or the reverse); unique() then removes repeats and the caller applies the limit.
+  const mixed: DirectoryEntry[] = []
+  for (let index = 0; index < Math.max(people.length, chats.length); index++) {
+    if (index < people.length) mixed.push(people[index]!)
+    if (index < chats.length) mixed.push(chats[index]!)
+  }
+  return unique(mixed).slice(0, limit)
 }
 
 /**

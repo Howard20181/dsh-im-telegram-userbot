@@ -346,7 +346,7 @@ test('the settings entry opens the settings document inside the app and closes i
   await mounted.settle()
   const frame = mounted.find('iframe')
   assert.equal(frame.props.src, '/telegram-userbot/settings')
-  assert.equal(frame.props.title, '准入与行为')
+  assert.equal(frame.props.title, 'Telegram 设置')
   assert.ok(mounted.findAll('div').some(node => node.props.className === 'dsh-telegram-settings-modal'))
 
   button(mounted, '关闭').click()
