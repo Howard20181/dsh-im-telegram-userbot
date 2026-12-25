@@ -75,7 +75,7 @@ Telegram ──MTProto──▶ @deepseek-ai/cordis-plugin-im-adapter-telegram �
 | `scripts/tg.mjs` | 同一批操作的命令行入口（工具是主要调用方式）；读群/频道：未读数、历史、引用、提及、媒体落地 |
 | `scripts/mtcute-client.mts` | 读取层：从 grant 建 mtcute 客户端，26 个方法；`telegram_*` 工具复用同一实现 |
 | `scripts/smoke-adapter.mjs` | 真机冒烟：在一份 bare Cordis 里挂官方适配器，发文字/图片/引用并删除 |
-| `lib/` | `npm run build` 的产物（`tsc` 输出，发布包入口）；`lib/client.js` 由 `scripts/build-client.mts` 打包 `src/client/` 生成 |
+| `lib/` | `pnpm run build` 的产物（`tsc` 输出，发布包入口）；`lib/client.js` 由 `scripts/build-client.mts` 打包 `src/client/` 生成 |
 | `src/index.js` | 手写的 Host 入口：只把 `lib/index.js` 再导出一次。DSH 从源码启动时会把包的构建入口映射到源码目录（`lib/index.js` → `src/index.js`）并直接 import 这个路径，所以这个文件必须存在；`main` 指向它，构建版与源码版走同一条路 |
 | `skills/` | 随包附带两个技能，由插件自动注册：`telegram-read`（读消息与代回）与 `telegram-userbot-install`（给别人装本插件） |
 | `presets/chat-reply.patch.yml` | 「聊天回复」模式：把上面这套流程固化成可选的 agent preset |
@@ -98,7 +98,7 @@ Telegram ──MTProto──▶ @deepseek-ai/cordis-plugin-im-adapter-telegram �
 
 ```powershell
 cd dsh-im-telegram-userbot
-npm run build && npm pack                  # 产出 dsh-im-telegram-userbot-<version>.tgz
+pnpm install && pnpm run build && pnpm pack  # 产出 dsh-im-telegram-userbot-<version>.tgz
 dsh plugin --profile <profile> add .\dsh-im-telegram-userbot-<version>.tgz
 ```
 
@@ -106,7 +106,7 @@ dsh plugin --profile <profile> add .\dsh-im-telegram-userbot-<version>.tgz
 「链接依赖无法从目标 node_modules 解析 peer 依赖」；tarball 安装后 peer 依赖由 profile 的安装树解析，
 `@deepseek-ai/cordis` 与 IM 内核保持**同一份实例**。
 
-本仓自己的 `node_modules` 只服务于单测（`npm install` 装 devDependencies），不参与 profile 运行时。
+本仓自己的 `node_modules` 只服务于单测（`pnpm install` 装 devDependencies），不参与 profile 运行时。
 
 包内 `cordis.patch.yml` 插入两个条目：`im-telegram-store`（官方授权与游标存储的服务）与**默认禁用**的
 `im-telegram`。账号属于运维配置，请在 profile 自己的 `cordis.patch.yml` 里启用并填写：
@@ -448,10 +448,10 @@ account's phone number」；它断言的是**显式传了 `false`**，而不是�
 ## 开发
 
 ```powershell
-npm install
-npm run build                                # 宿主 tsc → lib/；浏览器面 tsc 检查后打包成 lib/client.js
-npm test                                     # build + 单测（账号目录、卡片、grant、凭据、扫码登录、准入配置）
-npm run typecheck                            # 宿主与浏览器两个面都用 strict；tests 用 tsconfig.test.json
+pnpm install
+pnpm run build                                # 宿主 tsc → lib/；浏览器面 tsc 检查后打包成 lib/client.js
+pnpm test                                     # build + 单测（账号目录、卡片、grant、凭据、扫码登录、准入配置）
+pnpm run typecheck                            # 宿主与浏览器两个面都用 strict；tests 用 tsconfig.test.json
 
 node scripts\smoke-adapter.mjs --keep         # 真机冒烟（保留发出的消息）
 ```
@@ -460,21 +460,21 @@ node scripts\smoke-adapter.mjs --keep         # 真机冒烟（保留发出的�
 `src/client/**/*.ts` 是浏览器面（`tsconfig.client.json`，只做类型检查，由 `scripts/build-client.mts`
 用 tsdown 打包成 `lib/client.js`）。宿主面不包含 `src/client`，所以 `tsc` 不会写 `lib/client.js`。
 唯一的例外是 `src/index.js`：它只把 `lib/index.js` 再导出一次，不走编译。`tests/` 由 Node 24 的原生类型擦除直接跑 `.ts`；
-`scripts/` 是 `.mts`，由 `npm run build` 编译成同目录的 `.mjs` 再运行（Node 拒绝对 `node_modules`
+`scripts/` 是 `.mts`，由 `pnpm run build` 编译成同目录的 `.mjs` 再运行（Node 拒绝对 `node_modules`
 下的 `.ts` 做类型剥离，发布包里跑的是 `.mjs`）。
 
 适配器契约见 `docs/contracts/dsh-im-adapter-contract.md`，本项目的形态与不变量见 `docs/design.md`。
 
 ### 直接在 profile 里挂仓库，省掉打包
 
-开发时要让 profile 跑最新代码，不必每次 `npm pack` 再装 tgz。把 profile 的依赖指到仓库目录：
+开发时要让 profile 跑最新代码，不必每次 `pnpm pack` 再装 tgz。把 profile 的依赖指到仓库目录：
 
 ```powershell
 # C:\Users\<你的用户名>\.dsh\profiles\desktop\package.json
 "dsh-im-telegram-userbot": "file:C:/path/to/dsh-im-telegram-userbot"
 ```
 
-`pnpm install` 会把这个目录做成**符号链接**，`npm run build` 之后 `lib/` 立刻是新内容，
+`pnpm install` 会把这个目录做成**符号链接**，`pnpm run build` 之后 `lib/` 立刻是新内容，
 不需要重新安装。用 `link:` 也一样。
 
 代价是依赖从**仓库自己的** `node_modules` 解析，profile 进程里因此存在第二份
@@ -485,28 +485,28 @@ node scripts\smoke-adapter.mjs --keep         # 真机冒烟（保留发出的�
 - 配置校验走 `runtime.Config['~standard'].validate()`（`vendor/cordis/src/fiber.ts`），是鸭子类型接口，
   换一份 `schemastery` 建的 schema 照样被接受。
 
-发布前仍用打包路径验证：`npm pack` 后按 `.tgz` 装一遍，确认发布包的 `files` 集合完整。
+发布前仍用打包路径验证：`pnpm pack` 后按 `.tgz` 装一遍，确认发布包的 `files` 集合完整。
 
 **`im-telegram-store` 由运行时装，本包不带。** 本包的 bundle patch 会插入 `im-telegram-store`
 这一行——官方适配器 `inject` 的 `telegram-store` 服务由它提供，缺了适配器会一直等下去。该行的
 模块名在 **profile** 的解析基准上查找，所以这个包及其 peer 必须由 profile 或安装处提供：
 
 ```powershell
-pnpm add '@deepseek-ai/dsh-im-telegram-store@0.3.0-rc.1' `
-         '@deepseek-ai/dsh-credentials@0.3.0-rc.1' `
-         '@deepseek-ai/dsh-storage-domain@0.3.0-rc.1' `
-         '@deepseek-ai/dsh-storage@0.3.0-rc.1'
+pnpm add '@deepseek-ai/dsh-im-telegram-store@0.4.0-alpha.1' `
+         '@deepseek-ai/dsh-credentials@0.4.0-alpha.1' `
+         '@deepseek-ai/dsh-storage-domain@0.4.0-alpha.1' `
+         '@deepseek-ai/dsh-storage@0.4.0-alpha.1'
 ```
 
 本包因此把它声明为**可选 peer** 而不是 `dependency`。曾经是 `dependency`，结果那份副本跟着包走，
 在 `link:` 安装下压过了运行时自带的那份，而它的 peer 钉死了随包发布时的 DSH 版本——DSH 一升级，
 这一行就被启动预检判为不兼容。store 的版本天然属于运行时，不该由本包再持有一份。
 
-版本必须与运行时 DSH 同代（`~/.dsh/profiles/<name>` 对应的 DSH 版本）。DSH 在启动时按 peer 做
-兼容性检查，不匹配的行会被直接置为 `disabled`（`packages/boot/app-boot/src/compatibility-preflight.ts`
-的 `deny()`），而且这个判定在启动时完成、HMR 不会解除，只能重启 profile。装错代的典型症状：
-插件页里这一行显示禁用且「启用」无效，本包日志仍打印「已挂载官方适配器」，但适配器其实停在等
-`telegram-store` 的状态，收不到任何消息。
+本包自己的 `engines.dsh` 设为 `*`，**不限制 DSH 版本**（0.4.0-alpha.1 起 DSH 的清单预检会按它放行，
+并忽略 DSH peer 的版本范围）。但 store 等随运行时安装的 `@deepseek-ai` 包仍应与运行时同代；
+缺包或版本不匹配时 `telegram-store` 服务起不来，插件页的行会显示禁用，本包日志虽打印「已挂载官方适配器」，
+适配器其实停在等 `telegram-store` 的状态，收不到任何消息。这类判定在启动时完成，改完只能重启 profile。
+本包当前验证基准是 DSH 0.4.0-alpha.1（Cordis 4.2.2-alpha.3、Telegram adapter 4.0.3-alpha.3）。
 
 排查时直接读插件管理器的操作记录，它记着每次启用时解析到的版本：
 

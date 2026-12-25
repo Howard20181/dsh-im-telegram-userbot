@@ -1,6 +1,6 @@
 {
   "name": "dsh-im-telegram-userbot",
-  "version": "0.33.1",
+  "version": "0.34.0",
   "description": "Telegram MTProto userbot adapter for DeepSeek Harness's IM connector (@deepseek-ai/dsh-im)",
   "license": "MIT",
   "repository": {
@@ -16,6 +16,7 @@
     "userbot"
   ],
   "type": "module",
+  "packageManager": "pnpm@11.28.5",
   "main": "./src/index.js",
   "types": "./lib/index.d.ts",
   "exports": {
@@ -37,7 +38,7 @@
   ],
   "engines": {
     "node": ">=24.0.0",
-    "dsh": ">=0.2.3-alpha.3 <0.4.0-0"
+    "dsh": "*"
   },
   "dsh": {
     "bundle": {
@@ -54,9 +55,9 @@
     }
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": ">=4.2.0-alpha.3 <4.3.0",
-    "@deepseek-ai/dsh-im-telegram-store": "^0.2.3-alpha.4 || ^0.3.0-alpha.1",
-    "@deepseek-ai/schemastery": ">=3.20.0-alpha.3 <3.21.0"
+    "@deepseek-ai/cordis": ">=4.2.2-alpha.3 <4.3.0",
+    "@deepseek-ai/dsh-im-telegram-store": "^0.2.3-alpha.4 || ^0.3.0-alpha.1 || ^0.4.0-alpha.1",
+    "@deepseek-ai/schemastery": ">=3.20.2-alpha.3 <3.21.0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh-im-telegram-store": {
@@ -64,10 +65,12 @@
     }
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.2.0",
-    "@deepseek-ai/cordis-plugin-http": "1.6.1",
-    "@deepseek-ai/cordis-plugin-im-core": "5.0.1",
-    "@deepseek-ai/schemastery": "3.20.0",
+    "@deepseek-ai/cordis": "4.2.2-alpha.3",
+    "@deepseek-ai/cordis-plugin-http": "1.6.3-alpha.3",
+    "@deepseek-ai/cordis-plugin-im-core": "5.0.3-alpha.3",
+    "@deepseek-ai/dsh-im-telegram-store": "0.4.0-alpha.1",
+    "@deepseek-ai/satori-element": "4.0.3-alpha.3",
+    "@deepseek-ai/schemastery": "3.20.2-alpha.3",
     "@types/node": "^24.19.4",
     "@types/react": "^19.3.3",
     "tsdown": "^0.22.14",
@@ -75,12 +78,12 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json && tsc -p tsconfig.scripts.json && tsc -p tsconfig.client.json && node scripts/build-client.mjs",
-    "prepack": "npm run build",
+    "prepack": "pnpm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json && tsc -p tsconfig.test.json",
-    "test": "npm run build && node --test \"tests/*.test.ts\""
+    "test": "pnpm run build && node --test \"tests/*.test.ts\""
   },
   "dependencies": {
-    "@deepseek-ai/cordis-plugin-im-adapter-telegram": "^4.0.1",
+    "@deepseek-ai/cordis-plugin-im-adapter-telegram": "^4.0.3-alpha.3",
     "@mtcute/core": "^0.32.7",
     "qrcode-generator": "^2.0.4"
   }

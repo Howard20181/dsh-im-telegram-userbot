@@ -141,7 +141,7 @@ export async function apply(ctx: Context, config: RowConfig): Promise<void> {
   // Both the settings page and the tools act on the account this row runs, and both must answer
   // before one is signed in, so the lookup is one closure they share.
   const authorize = async (): Promise<string | null> => {
-    const id = await selectAccount(ctx, resolved.config).catch(() => null)
+    const id = await selectAccount(ctx, resolved).catch(() => null)
     if (id === null) return null
     const credentials = credentialService(ctx)
     if (credentials === undefined) return null
@@ -152,7 +152,7 @@ export async function apply(ctx: Context, config: RowConfig): Promise<void> {
   // is signed in yet: without one the page still explains which step is missing.
   const disposeSettings = registerSettingsRoutes({
     ctx: ctx as unknown as SettingsContext,
-    config: () => resolved.config,
+    config: () => resolved,
     authorize,
     logger,
     page: renderSettingsPage({ state: SETTINGS_STATE_PATH, search: SETTINGS_SEARCH_PATH }),
@@ -160,8 +160,8 @@ export async function apply(ctx: Context, config: RowConfig): Promise<void> {
   if (disposeSettings !== null) ctx.effect(() => disposeSettings, 'dsh-im-telegram-userbot: settings routes')
   // The contact and block tools answer with a readable refusal before a sign-in rather than
   // disappearing, so a model that has them described is never left guessing why they are absent.
-  registerTelegramTools({ ctx, config: () => resolved.config, authorize, logger })
-  registerTelegramActionTools({ ctx, config: () => resolved.config, authorize, logger })
+  registerTelegramTools({ ctx, config: () => resolved, authorize, logger })
+  registerTelegramActionTools({ ctx, config: () => resolved, authorize, logger })
   registerBundledSkills(ctx, logger)
   registerAccount({ ctx, config: resolved, logger, login })
 

@@ -10,13 +10,43 @@
 
 import z from '@deepseek-ai/schemastery'
 
+/** Validated shape of the dispatcher part of one admission rule. */
+export interface SourceDispatchConfig {
+  /** Agent preset of the dispatcher session. */
+  agentPreset: string
+  /** Explicit model-provider route. */
+  provider: string
+  /** Model id on that route. */
+  model: string
+  /** Absolute working directory of the dispatcher session. */
+  cwd: string
+  /** How a dispatched message reaches the agent. */
+  delivery: 'steer' | 'followup' | 'inject'
+}
+
+/** Validated shape of one admission rule. */
+export interface SourceConfig {
+  /** Stable id of the rule. */
+  id: string
+  /** Platform chat ids the rule admits; empty admits any chat of the account. */
+  chats: string[]
+  /** Sender allowlist of platform user ids; empty admits any sender. */
+  users: string[]
+  /** Sessions may publish into the admitted chats. */
+  writable: boolean
+  /** `all` keeps chat history, `addressed` stores only messages that address this account. */
+  store: 'all' | 'addressed'
+  /** Absent, admitted messages are stored and never answered. */
+  dispatch?: SourceDispatchConfig | undefined
+}
+
 /**
  * The dispatcher session one admission rule hands its addressed messages to.
  *
  * The first four fields have no default on the IM host, so a rule that declares a dispatcher must
  * name them; `delivery` falls back to the host's `steer`.
  */
-const SourceDispatch = z.object({
+const SourceDispatch: z<SourceDispatchConfig> = z.object({
   /** Agent preset of the dispatcher session. */
   agentPreset: z.string().required(),
   /** Explicit model-provider route. */
@@ -34,7 +64,7 @@ const SourceDispatch = z.object({
  * rule names only what an operator decides: which chats and senders it admits, and where the
  * messages go.
  */
-const Source = z.object({
+const Source: z<SourceConfig> = z.object({
   /** Stable id of the rule; the IM host keys stored chats and the dispatcher session by it. */
   id: z.string().required(),
   /** Platform chat ids the rule admits; empty admits any chat of the account. */
@@ -50,7 +80,30 @@ const Source = z.object({
 })
 
 /** Validated row configuration. */
-export const Config = z.object({
+export interface RowConfig {
+  /** Telegram user id of the account this row runs, when pinned. */
+  account?: string | number | undefined
+  /** Telegram `api_id` pinned in the row. */
+  apiId?: number | undefined
+  /** Telegram `api_hash` pinned in the row. */
+  apiHash?: string | undefined
+  /** Directory holding `logs/`. */
+  projectDir?: string | undefined
+  /** File this plugin appends its log to. */
+  logFile?: string | undefined
+  /** How rich messages are sent. */
+  richMessages: 'auto' | 'on' | 'off'
+  /** Admission rules this row provides to the IM host. */
+  sources: SourceConfig[]
+  /** Whether the card logs its mounts and operations. */
+  debug: boolean
+}
+
+/**
+ * Validated row configuration. The input side is untyped on purpose: schemastery accepts a partial
+ * row manifest and fills every default; the typed output is {@link RowConfig}.
+ */
+export const Config: z<any, RowConfig> = z.object({
   /**
    * Telegram user id of the account this row runs. Absent, the account `TG_ACTIVE_ACCOUNT` names
    * is used, and a profile with exactly one stored account needs neither.
@@ -77,8 +130,5 @@ export const Config = z.object({
   /** Log the card's phase and button operations after every mount. */
   debug: z.boolean().default(false),
 })
-
-/** Validated row configuration, with every schema default applied. */
-export type RowConfig = ReturnType<typeof Config>
 
 export default Config
