@@ -24,7 +24,7 @@ test('both bundled skills parse into runtime definitions with their bodies', () 
   assert.equal(install.name, 'telegram-userbot-install')
   assert.equal(install.source, 'bundled')
   assert.match(install.description, /安装/)
-  assert.match(install.content, /dsh-im-telegram-userbot@0\.34\.3/)
+  assert.match(install.content, /dsh-im-telegram-userbot@0\.34\.4/)
   assert.match(install.content, /include:im-telegram/)
   assert.match(install.content, /api_id/)
 })
@@ -32,6 +32,12 @@ test('both bundled skills parse into runtime definitions with their bodies', () 
 test('bundledSkillFiles names every shipped skill', () => {
   const names = bundledSkillFiles().map(path => path.replace(/\\/g, '/').split('/').at(-2))
   assert.deepEqual(names.sort(), ['telegram-read', 'telegram-userbot-install'])
+})
+
+test('the shipped chat-reply preset omits plugins DSH no longer provides', () => {
+  const preset = readFileSync(new URL('../presets/chat-reply.patch.yml', import.meta.url), 'utf8')
+  assert.doesNotMatch(preset, /@deepseek-ai\/dsh-workflow-ptc|@deepseek-ai\/dsh-tool-workflow|workflowEngine/)
+  assert.match(preset, /@deepseek-ai\/dsh-tool-subagent/)
 })
 
 test('frontmatter missing required fields is refused', () => {

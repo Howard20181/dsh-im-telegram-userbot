@@ -403,6 +403,11 @@ account's phone number」；它断言的是**显式传了 `false`**，而不是�
 条目状态变 `active` 后即可在模式选择器里选到；想让 IM 自动回复也用它，把本行 `sources[].dispatch.agentPreset`
 改成 `chat-reply`。
 
+模板按 DSH 0.4 对齐：DSH 从 0.3 起移除了 workflow 与 Ralph 工具，`0.34.4` 及之后的模板不再包含
+`@deepseek-ai/dsh-workflow-ptc`、`@deepseek-ai/dsh-tool-workflow` 与 `workflowEngine` 隔离。若你的
+profile 里是从 `≤0.34.3` 的模板或旧版本复制来的 `chat-reply`，请删除这些旧条目或按最新模板重建；
+否则 DSH 0.4 会报 `agent-preset/invalid`，表现为群消息已收到、但不自动回复。
+
 ## 运行与排错
 
 - 本包自己的痕迹在 `logFile`（默认 `<projectDir>/logs/telegram-<account>.log`）：账号选择结果、
@@ -419,6 +424,21 @@ account's phone number」；它断言的是**显式传了 `false`**，而不是�
   - `缺少 api_id / api_hash` → 用 `im-telegram` 行末尾的「配置」填一次。
   - 卡片说「本行固定使用账号 <id>」→ 行配置里钉了 `account`，改它才能换账号。
   - `FLOOD_WAIT` → 适配器映射成 `rate-limit` 并按平台给的时间重试。
+  - **适配器在线、群里 @ 了账号、消息也入库了，但就是不回复** → 先确认日志里有
+    `已挂载官方适配器`、`telegram-store 已就绪`、`已提供准入规则`，这表示 Telegram 接收和准入正常。
+    若 DSH/IM 日志出现 `IM delivery ... remains pending` 或
+    `agent-preset/invalid: ... workflow-ptc (@deepseek-ai/dsh-workflow-ptc): never started`，说明
+    `dispatch.agentPreset`（例如 `chat-reply`）对应的自定义 preset 还引用着 DSH 已移除的插件行。
+    按 DSH 官方升级指引 `docs/upgrade-guide/v0.3.0-rc.3/workflow-ralph-removal`：
+    - 从该 preset（以及 profile 的 `cordis.patch.yml`）删掉 `@deepseek-ai/dsh-workflow-ptc`、
+      `@deepseek-ai/dsh-tool-workflow`、`@deepseek-ai/dsh-workflow`、`@deepseek-ai/dsh-tool-ralph`、
+      `@deepseek-ai/dsh-client-ui-workflow-run` 这些条目或覆写；
+    - 删除仅给 workflow 用的 `workflowEngine` isolation 或注入；
+    - 若系统提示插件配置里有 `toolOrder`，去掉其中的 `workflow`、`ralph`；
+    - 使用本包 `≥0.34.4` 的 `presets/chat-reply.patch.yml`，或照它手动清理现有 preset。
+
+    改完 profile 配置后 loader 会热加载；已入库但未派发的消息会由 IM host 重试，无需重新扫码或重装插件。
+    如果消息不是已入库状态，再按上一条检查 `sources` 的 `chats`、`users`、`writable` 与 `dispatch`。
 
 ## 安全
 
