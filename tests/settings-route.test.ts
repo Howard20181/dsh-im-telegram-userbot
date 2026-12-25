@@ -5,15 +5,11 @@ import { Config, type RowConfig } from '../lib/config.js'
 import {
   registerSettingsRoutes,
   SETTINGS_OPTIONS_PATH,
-  SETTINGS_PATH,
   SETTINGS_SEARCH_PATH,
   SETTINGS_STATE_PATH,
   type SettingsContext,
 } from '../lib/settings-route.js'
 import { callRoute, FakeRequest, FakeWebServer, flushPending, recordingLogger, type Route } from './route-harness.ts'
-
-/** The page document the routes serve; the real one comes from `renderSettingsPage`. */
-const PAGE = '<!doctype html><title>telegram settings</title>'
 
 /** The Loader entry the routes address; `configEditor.edit` reconciles the row through it. */
 const ENTRY = { options: { id: 'im-telegram-userbot:0' } }
@@ -135,7 +131,6 @@ function mountSettings(options: MountOptions = {}) {
       return options.account === undefined ? '4242' : options.account
     },
     logger,
-    page: PAGE,
   })
   return {
     server,
@@ -158,10 +153,9 @@ function mountSettings(options: MountOptions = {}) {
   }
 }
 
-test('the page, its state and the picker mount as authenticated exact routes', () => {
+test('the state, search, and options routes mount as authenticated exact routes', () => {
   const { server, dispose } = mountSettings()
   assert.deepEqual(server.routes.map(route => [route.kind, route.path, route.auth]), [
-    ['exact', SETTINGS_PATH, 'required'],
     ['exact', SETTINGS_STATE_PATH, 'required'],
     ['exact', SETTINGS_SEARCH_PATH, 'required'],
     ['exact', SETTINGS_OPTIONS_PATH, 'required'],
@@ -171,7 +165,7 @@ test('the page, its state and the picker mount as authenticated exact routes', (
 
 test('disposing the registration removes every route', () => {
   const { server, dispose } = mountSettings()
-  assert.equal(server.routes.length, 4)
+  assert.equal(server.routes.length, 3)
   dispose?.()
   assert.deepEqual(server.routes, [])
 })
@@ -253,14 +247,6 @@ test('the options route refuses methods other than GET and HEAD', async () => {
   const response = await callRoute(route(SETTINGS_OPTIONS_PATH), new FakeRequest('POST'))
   assert.equal(response.status, 405)
   assert.deepEqual(response.json(), { message: 'method not allowed' })
-})
-
-test('GET on the page path answers the document as HTML', async () => {
-  const { route } = mountSettings()
-  const response = await callRoute(route(SETTINGS_PATH), new FakeRequest('GET'))
-  assert.equal(response.status, 200)
-  assert.equal(response.headers['content-type'], 'text/html; charset=utf-8')
-  assert.equal(response.body, PAGE)
 })
 
 test('an account that never signed in still reads its state, marked as signed out', async () => {

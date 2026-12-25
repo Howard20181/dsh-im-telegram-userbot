@@ -1,8 +1,8 @@
-/* In-app settings viewer: the host route is the same origin in the web app and in the desktop
-   shell (dsh-app forwards non-asset paths to the host), so an iframe works in both. */
+/* Telegram settings panel layout. Controls themselves come from DSH's official UI primitives;
+   the native selects and textarea reuse the official design tokens and select arrow. */
 [role="dialog"].dsh-telegram-settings-modal {
-  width: min(1040px, calc(100vw - 48px));
-  height: min(860px, calc(100vh - 48px));
+  width: min(980px, calc(100vw - 48px));
+  height: min(840px, calc(100vh - 48px));
   max-width: 100%;
   max-height: 100%;
   padding: 0;
@@ -16,6 +16,8 @@
   width: 100%;
   height: 100%;
   min-height: 0;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
 }
 
 .dsh-telegram-settings-bar {
@@ -23,21 +25,447 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--dsw-alias-border-secondary, rgba(128, 128, 128, .28));
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--dsw-alias-border-l3, rgba(128, 128, 128, .24));
 }
 
 .dsh-telegram-settings-bar-title {
-  font-size: 14px;
+  font-size: 15px;
+  line-height: 22px;
   font-weight: 600;
-  color: var(--dsw-alias-label-primary, inherit);
 }
 
-.dsh-telegram-settings-frame {
-  display: block;
+.dsh-telegram-settings-scroll {
   flex: 1 1 auto;
-  width: 100%;
   min-height: 0;
-  border: 0;
-  background: transparent;
+  overflow: auto;
+  padding: 18px 24px 24px;
+}
+
+.dsh-telegram-settings-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--dsw-alias-border-l3, rgba(128, 128, 128, .24));
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.dsh-telegram-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-telegram-status-edited { color: var(--dsw-alias-label-primary); font-weight: 500; }
+.dsh-telegram-status-error { color: var(--dsw-alias-state-error-primary, #c93b3b); }
+
+.dsh-telegram-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 2px 2px 12px;
+}
+
+.dsh-telegram-section-heading { flex: 1 1 auto; min-width: 0; }
+
+.dsh-telegram-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dsh-telegram-section-title-text {
+  margin: 0;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
+.dsh-telegram-section-sub {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-telegram-count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dsh-telegram-card {
+  box-sizing: border-box;
+  border: .5px solid var(--dsw-alias-border-l4, rgba(128, 128, 128, .24));
+  border-radius: var(--dsw-radius-lg, 12px);
+  background: var(--dsw-alias-bg-layer-1);
+  padding: 16px 18px 18px;
+  margin: 0 0 14px;
+}
+
+.dsh-telegram-rule-card { padding-top: 14px; }
+
+.dsh-telegram-card-title {
+  margin: 0;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
+.dsh-telegram-rule-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dsh-telegram-rule-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.dsh-telegram-rule-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.dsh-telegram-rule-name {
+  margin: 0;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+button.dsh-telegram-danger { color: var(--dsw-alias-state-error-primary, #c93b3b); }
+
+.dsh-telegram-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 14px;
+  min-width: 0;
+}
+
+.dsh-telegram-label {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.dsh-telegram-help {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-telegram-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0 16px;
+}
+
+.dsh-telegram-grid > .dsh-telegram-field { margin-top: 14px; }
+
+.dsh-telegram-field .dsh-telegram-input { width: 100%; }
+.dsh-telegram-mono input { font-family: var(--ds-font-family-code, ui-monospace, Consolas, monospace); font-size: 12.5px; }
+
+/* Same select treatment as DSH's official model settings page: field-sized input styled with the
+   official border, layer, radius and chevron. */
+.dsh-telegram-select {
+  box-sizing: border-box;
+  width: 100%;
+  height: 32px;
+  padding: 0 32px 0 10px;
+  margin: 0;
+  border: .5px solid var(--dsw-alias-border-l4, rgba(128, 128, 128, .32));
+  border-radius: var(--dsw-radius-md, 8px);
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  background-color: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 12px 12px;
+}
+
+.dsh-telegram-select:focus {
+  outline: none;
+  border-color: var(--dsw-alias-state-business-primary, #4f7df3);
+}
+
+.dsh-telegram-select:disabled { opacity: .6; cursor: default; }
+.dsh-telegram-select option:disabled { color: var(--dsw-alias-label-tertiary); }
+
+.dsh-telegram-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 72px;
+  padding: 6px 10px;
+  border: .5px solid var(--dsw-alias-border-l4, rgba(128, 128, 128, .32));
+  border-radius: var(--dsw-radius-md, 8px);
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-layer-1);
+  resize: vertical;
+  outline: none;
+}
+
+.dsh-telegram-textarea::placeholder { color: var(--dsw-alias-label-tertiary); }
+.dsh-telegram-textarea:focus { border-color: var(--dsw-alias-state-business-primary, #4f7df3); }
+
+.dsh-telegram-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: .5px solid var(--dsw-alias-border-l4, rgba(128, 128, 128, .2));
+  border-radius: var(--dsw-radius-md, 8px);
+}
+
+.dsh-telegram-switch-text { min-width: 0; }
+.dsh-telegram-switch-label { font-size: 13px; line-height: 18px; font-weight: 500; }
+
+.dsh-telegram-subcard {
+  margin-top: 12px;
+  padding: 14px 14px 16px;
+  border: .5px solid var(--dsw-alias-border-l4, rgba(128, 128, 128, .2));
+  border-radius: var(--dsw-radius-md, 8px);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.dsh-telegram-subcard-title {
+  margin: 0 0 2px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+}
+
+.dsh-telegram-picker { margin-top: 0; }
+
+.dsh-telegram-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  margin-bottom: 8px;
+}
+
+.dsh-telegram-empty-chip {
+  padding: 4px 10px;
+  border: .5px dashed var(--dsw-alias-border-l4, rgba(128, 128, 128, .3));
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-telegram-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 4px 3px 9px;
+  border: .5px solid var(--dsw-alias-border-l4, rgba(128, 128, 128, .24));
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-2);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.dsh-telegram-chip-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 240px;
+  font-weight: 500;
+}
+
+.dsh-telegram-chip-kind {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.dsh-telegram-chip-id {
+  font-family: var(--ds-font-family-code, ui-monospace, Consolas, monospace);
+  font-size: 11px;
+  color: var(--dsw-alias-label-tertiary);
+  white-space: nowrap;
+}
+
+.dsh-telegram-chip button.dsh-telegram-chip-remove {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+  padding: 0;
+  border-radius: 999px;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.dsh-telegram-searchline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dsh-telegram-searchline .dsh-telegram-input { flex: 1 1 auto; min-width: 0; }
+.dsh-telegram-searchline .dsh-telegram-search-button { flex: 0 0 auto; white-space: nowrap; }
+
+.dsh-telegram-results {
+  display: flex;
+  flex-direction: column;
+  margin-top: 8px;
+  padding: 4px;
+  max-height: 240px;
+  overflow: auto;
+  border: .5px solid var(--dsw-alias-border-l4, rgba(128, 128, 128, .24));
+  border-radius: var(--dsw-radius-md, 8px);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.dsh-telegram-result-empty {
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-telegram-results button.dsh-telegram-result-item {
+  width: 100%;
+  height: auto;
+  min-height: 32px;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 400;
+  text-align: left;
+}
+
+.dsh-telegram-result-kind {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.dsh-telegram-result-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dsh-telegram-result-id {
+  flex: none;
+  margin-left: auto;
+  font-family: var(--ds-font-family-code, ui-monospace, Consolas, monospace);
+  font-size: 11px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-telegram-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 28px 20px;
+  border: .5px dashed var(--dsw-alias-border-l4, rgba(128, 128, 128, .3));
+  border-radius: var(--dsw-radius-lg, 12px);
+  margin-bottom: 14px;
+  text-align: center;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.dsh-telegram-empty-state b { color: var(--dsw-alias-label-primary); font-size: 14px; font-weight: 600; }
+.dsh-telegram-retry { margin-top: 6px; }
+
+.dsh-telegram-banner {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border-radius: var(--dsw-radius-md, 8px);
+  background: rgba(240, 160, 32, .12);
+  border: .5px solid rgba(240, 160, 32, .36);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.dsh-telegram-advanced {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: .5px solid var(--dsw-alias-border-l3, rgba(128, 128, 128, .24));
+}
+
+.dsh-telegram-advanced-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+}
+
+.dsh-telegram-advanced-summary::-webkit-details-marker { display: none; }
+.dsh-telegram-advanced-summary::after { content: '展开'; font-size: 12px; font-weight: 400; color: var(--dsw-alias-state-business-primary, #4f7df3); }
+.dsh-telegram-advanced[open] > .dsh-telegram-advanced-summary::after { content: '收起'; }
+.dsh-telegram-advanced-body { padding-bottom: 2px; }
+
+@media (max-width: 560px) {
+  .dsh-telegram-settings-scroll { padding: 14px; }
+  .dsh-telegram-settings-bar, .dsh-telegram-settings-footer { padding-left: 14px; padding-right: 14px; }
+  .dsh-telegram-section-head { flex-direction: column; gap: 8px; }
+  .dsh-telegram-card { padding: 14px; }
 }

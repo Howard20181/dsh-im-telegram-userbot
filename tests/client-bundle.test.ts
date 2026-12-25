@@ -336,22 +336,66 @@ test('an authorized attempt names the signed-in account', async () => {
   assert.deepEqual(paragraphs(mounted, 'dsh-telegram-cred-ok'), ['已登录：Probe User (@probe_user)'])
 })
 
-test('the settings entry opens the settings document inside the app and closes it', async () => {
-  const { fetch } = fakeFetch(() => statusAnswer({ state: 'idle' }))
+test('the settings entry opens the React settings panel with official controls and closes it', async () => {
+  const fetch = async (input: string): Promise<FetchAnswer> => {
+    if (input.includes('/telegram-userbot/settings/state')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          loggedIn: true,
+          account: '4242',
+          config: {
+            hasApiHash: true,
+            richMessages: 'auto',
+            debug: false,
+            projectDir: '/srv/dsh',
+            logFile: '/srv/dsh/telegram.log',
+            sources: [{
+              id: 'team',
+              chats: ['-1001234567890'],
+              users: ['42'],
+              writable: true,
+              store: 'addressed',
+              dispatch: { agentPreset: 'chat-reply', provider: 'command-code', model: 'deepseek/deepseek-v4.1-flash', cwd: '/srv/dsh/im', delivery: 'steer' },
+            }],
+          },
+        }),
+      }
+    }
+    if (input.includes('/telegram-userbot/settings/options')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => input.includes('provider=')
+          ? { models: [{ value: 'deepseek/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash · deepseek/deepseek-v4.1-flash' }] }
+          : {
+            presets: [{ value: 'chat-reply', label: '聊天回复 · chat-reply' }, { value: 'standard', label: 'standard' }],
+            providers: [{ value: 'command-code', label: 'Command Code · command-code' }],
+          },
+      }
+    }
+    if (input.includes('/telegram-userbot/settings/search')) return { ok: true, status: 200, json: async () => ({ entries: [] }) }
+    return statusAnswer({ state: 'idle' })
+  }
   const { mounted } = mountRowPage({ globals: { fetch } })
   await mounted.settle()
   assert.equal(mounted.findAll('iframe').length, 0)
 
   button(mounted, '打开设置页').click()
   await mounted.settle()
-  const frame = mounted.find('iframe')
-  assert.equal(frame.props.src, '/telegram-userbot/settings')
-  assert.equal(frame.props.title, 'Telegram 设置')
   assert.ok(mounted.findAll('div').some(node => node.props.className === 'dsh-telegram-settings-modal'))
+  assert.ok(mounted.findAll('div').some(node => String(node.props.className).includes('dsh-telegram-settings-view')))
+  assert.ok(mounted.findAll('select').length >= 4)
+  assert.ok(mounted.findAll('input').length >= 4)
+  const switches = mounted.findAll('button').filter(node => node.props.role === 'switch')
+  assert.ok(switches.length >= 2)
+  assert.ok(mounted.texts().join(' ').includes('准入规则'))
+  assert.equal(button(mounted, '保存更改').disabled, true)
 
   button(mounted, '关闭').click()
   await mounted.settle()
-  assert.equal(mounted.findAll('iframe').length, 0)
+  assert.equal(mounted.findAll('select').length, 0)
 })
 
 test('an English page renders the English copy', async () => {

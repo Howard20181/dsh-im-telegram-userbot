@@ -57,9 +57,8 @@ Telegram ──MTProto──▶ @deepseek-ai/cordis-plugin-im-adapter-telegram �
 | `src/accounts.ts` | 插件页卡片背后的账号目录：列 grant 记录、切换、监听凭据变更 |
 | `src/account.ts` | 插件页卡片本身：状态、按钮、操作 |
 | `src/login-service.ts` | 扫码登录状态机：官方 MTProto 客户端，成功后写 grant 记录 |
-| `src/login-route.ts` | 插件设置页扫码面板的两个接口（挂在 DSH 自己的 webServer 上） |
-| `src/settings-route.ts` | 设置页的读写接口：读当前配置、写回并热生效、给选择器搜聊天与人 |
-| `src/settings-page.ts` | 设置页文档本身（一个自包含 HTML，无构建步骤） |
+| `src/login-route.ts` | 插件页扫码面板的两个接口（挂在 DSH 自己的 webServer 上） |
+| `src/settings-route.ts` | 设置面板的后端接口：读配置/写回热生效、搜聊天与人、列 DSH 预设/提供方/模型 |
 | `src/directory.ts` | 把 Telegram 的联系人／最近会话／搜索结果归一化成可选的 marked id |
 | `src/authorized-client.ts` | 一次性授权客户端的构造：检查身份、目录搜索共用 |
 | `src/http.ts` | 两个面板共用的 JSON/HTML 应答与有界请求体读取 |
@@ -69,6 +68,7 @@ Telegram ──MTProto──▶ @deepseek-ai/cordis-plugin-im-adapter-telegram �
 | `src/telegram-format.ts` | 消息行、引用、媒体与说话风格档案的格式化，以及出站凭据闸 |
 | `src/skill.ts` | 把随包附带的所有技能注册为 DSH 运行时技能（`ctx.skills.register`），随插件加载生效 |
 | `src/client/*.ts` | 浏览器端：行页面上的凭据表单、扫码面板与设置入口（`tsdown` 打成 `lib/client.js`） |
+| `src/client/settings-panel.ts` | 设置面板本身：React + 官方 `Modal`/`Button`/`Input`/`Switch` 组件渲染，不再使用 iframe |
 | `src/described.ts` | `scripts/mtcute-client.mts` 描述平台消息所用的纯类型 |
 | `src/log.ts` | 落盘日志（profile 里排错用） |
 | `src/config.ts` | 行配置 schema（Schemastery） |
@@ -239,9 +239,10 @@ userbot 在群里能看到**所有**消息，而 `dsh-im` 只把「私聊」或�
 手填 id 不现实，所以同一份配置有一个网页界面：插件页本行 →「打开设置页」。它读写的是同一条
 准入规则，保存后立刻生效（走 `configEditor`，本行会重建，不需要重启 profile）。
 
-设置页在 DSH 应用内以弹窗（同源 iframe）打开，Web 与桌面端行为一致；桌面端 Electron 拒绝
-`window.open`，所以 `0.34.5` 起不再用新标签页方式，否则点击会没有反应。弹窗右上角「关闭」或
-Esc/点击遮罩即可返回插件页。
+设置面板由 DSH 官方客户端组件渲染：`Modal`、`Button`、`Input`、`Switch` 直接来自
+`@deepseek-ai/dsh-client-ui-primitives/client`，下拉与多行输入沿用官方设计令牌，并采用与 DSH
+模型设置页相同的原生 select 样式和箭头，不再使用 iframe 或 `window.open`。Web 与桌面端行为一致；
+右上角「关闭」、Esc 或点击遮罩即可返回插件页。
 
 界面按「准入规则 → 通用设置」排列：聊天选择器只列群组/频道，发送者选择器只列用户；已选项显示为
 带名称（或原始 ID）的可移除标签，输入关键字会自动搜索，清空搜索框点「搜索」可列出最近会话与通讯录。
@@ -257,11 +258,11 @@ Esc/点击遮罩即可返回插件页。
 |---|---|
 | `sources[].chats` | 搜索框 + 结果列表点选，已选项显示为可删的 chip；搜索框留空会列出通讯录与最近会话 |
 | `sources[].users` | 同上，按名字或用户名搜人 |
-| `sources[].writable` / `store` / `dispatch` | 勾选框与下拉；`dispatch` 打开后才显示 agent 预设、模型、工作目录、`delivery` |
-| `richMessages` / `debug` / `projectDir` / `logFile` / `apiId` | 普通表单控件 |
+| `sources[].writable` / `store` / `dispatch` | 官方 Switch 开关与下拉；`dispatch` 打开后才显示 agent 预设、模型、工作目录、`delivery` |
+| `richMessages` / `debug` / `projectDir` / `logFile` / `apiId` | 下拉、官方 Switch 与官方 Input 控件 |
 | `apiHash` | 只写：页面上永远拿不到已存的值，只显示「已设置」，留空表示不修改 |
 
-**必须先登录**：选择器要问 Telegram 要联系人与搜索结果，未登录时整页禁用并提示先完成扫码。
+**必须先登录**：选择器要问 Telegram 要联系人与搜索结果，未登录时不能保存并提示先完成扫码。
 不带符号的 id、拼错的 id 不会被猜出来补全——选不到的条目就是 Telegram 没给出这个结果。
 
 搜索与列表读的是这个账号自己的可见范围：通讯录里的联系人、它参加过的会话，以及

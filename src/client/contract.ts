@@ -35,15 +35,51 @@ declare global {
 /** Props the bundle passes to the primitives' `Button`; the rest of its surface stays unused. */
 export interface ButtonProps {
   /** Fill family this bundle asks for. */
-  variant?: 'primary'
+  variant?: 'primary' | 'ghost' | 'outline' | 'toolbar'
   /** Control height this bundle asks for. */
-  size?: 'sm'
+  size?: 'md' | 'sm'
   /** True while the section's own request is in flight. */
   disabled?: boolean
   /** Runs the section's request. */
   onClick?: () => void
+  /** Extra class for spacing or layout adjustments owned by this bundle. */
+  className?: string
+  /** Accessible name for icon-only buttons. */
+  'aria-label'?: string
+  /** Native tooltip text. */
+  title?: string
   /** Button label. */
   children?: ReactNS.ReactNode
+}
+
+/** Props the bundle passes to the official single-line `Input`. */
+export interface InputProps {
+  /** Controlled text or number value. */
+  value?: string | number
+  /** Placeholder shown while empty. */
+  placeholder?: string
+  /** Input type such as text, password, or number. */
+  type?: string
+  /** Accessible name. */
+  'aria-label'?: string
+  /** Browser autocomplete hint. */
+  autoComplete?: string
+  /** Extra class on the wrapper around the native input. */
+  className?: string
+  /** Called on every edit. */
+  onChange?: (event: { target: { value: string } }) => void
+}
+
+/** Props the bundle passes to the official `Switch`. */
+export interface SwitchProps {
+  /** Current on/off state. */
+  checked: boolean
+  /** Called with the requested next state. */
+  onChange: (next: boolean) => void
+  /** Accessible label of the switch. */
+  label: string
+  /** Whether the switch refuses input. */
+  disabled?: boolean
 }
 
 /** Props the bundle passes to the primitives' `Modal`; a headless dialog holds the settings view. */
@@ -86,6 +122,10 @@ export interface SecretFieldProps {
 export interface UiPrimitives {
   /** The styled button atom. */
   Button: ReactNS.ComponentType<ButtonProps>
+  /** The official single-line text input. */
+  Input: ReactNS.ComponentType<InputProps>
+  /** The official switch toggle. */
+  Switch: ReactNS.ComponentType<SwitchProps>
   /** The centered dialog over a page mask, rendered through a body portal. */
   Modal: ReactNS.ComponentType<ModalProps>
   /** The write-only credential control. */

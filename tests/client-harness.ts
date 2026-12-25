@@ -41,19 +41,21 @@ interface EffectSlot {
 }
 
 /** One mounted component's hook storage. */
-interface Instance {
-  type: Component
-  states: unknown[]
-  effects: EffectSlot[]
-  memos: { deps: unknown[] | undefined; value: unknown }[]
-}
+  interface Instance {
+    type: Component
+    states: unknown[]
+    effects: EffectSlot[]
+    memos: { deps: unknown[] | undefined; value: unknown }[]
+    refs: { current: unknown }[]
+  }
 
 /** The React surface this bundle uses. */
 export interface Runtime {
   createElement: (type: unknown, props?: Record<string, unknown> | null, ...children: unknown[]) => Element
   useState: <S>(initial: S | (() => S)) => [S, (next: S | ((previous: S) => S)) => void]
-  useCallback: <F>(callback: F, deps?: unknown[]) => F
-  useEffect: (effect: () => void | (() => void), deps?: unknown[]) => void
+    useCallback: <F>(callback: F, deps?: unknown[]) => F
+    useEffect: (effect: () => void | (() => void), deps?: unknown[]) => void
+    useRef: <T>(initial: T) => { current: T }
   /** Renders `component` and returns the handles a test drives it through. */
   mount: (component: Component, props: Record<string, unknown>) => Mounted
 }
@@ -140,7 +142,7 @@ function createRuntime(): Runtime {
   const instanceOf = (type: Component): Instance => {
     const existing = instances.get(type)
     if (existing !== undefined) return existing
-    const created: Instance = { type, states: [], effects: [], memos: [] }
+      const created: Instance = { type, states: [], effects: [], memos: [], refs: [] }
     instances.set(type, created)
     return created
   }
@@ -191,6 +193,15 @@ function createRuntime(): Runtime {
     const changed = stale(slot.deps, deps)
     slot.deps = deps
     if (changed) slot.pending = effect
+  }
+
+  const useRef = <T>(initial: T): { current: T } => {
+    if (current === undefined) throw new Error('a hook ran outside a component render')
+    const instance = current
+    const index = cursor
+    cursor += 1
+    if (!(index in instance.refs)) instance.refs[index] = { current: initial }
+    return instance.refs[index] as { current: T }
   }
 
   const renderComponent = (type: Component, props: Record<string, unknown>): unknown => {
@@ -288,13 +299,23 @@ function createRuntime(): Runtime {
     }
   }
 
-  return { createElement, useState, useCallback, useEffect, mount }
+  return { createElement, useState, useCallback, useEffect, useRef, mount }
 }
 
 /** The serialized element a primitive returns, so tests can read its props. */
 const primitiveUi = {
   /** Stands in for the primitives' `Button`. */
   Button: (props: Record<string, unknown>, runtime: Runtime): Element => runtime.createElement(BUTTON, props),
+  /** Stands in for the primitives' official `Input`. */
+  Input: (props: Record<string, unknown>, runtime: Runtime): Element => runtime.createElement('input', props),
+  /** Stands in for the primitives' official `Switch`. */
+  Switch: (props: Record<string, unknown>, runtime: Runtime): Element => runtime.createElement(BUTTON, {
+    type: 'button',
+    role: 'switch',
+    'aria-checked': props.checked === true,
+    'aria-label': props.label,
+    onClick: () => { if (typeof props.onChange === 'function') (props.onChange as (next: boolean) => void)(props.checked !== true) },
+  }),
   /** Stands in for the primitives' portaled `Modal`, rendering its dialog in the tree when open. */
   Modal: (props: Record<string, unknown>, runtime: Runtime): Element => props.open === true
     ? runtime.createElement('div', {
@@ -337,6 +358,8 @@ export function loadClientBundle(globals: Partial<BrowserGlobals> = {}): LoadedC
   const entry = captured
   const primitives = {
     Button: (props: Record<string, unknown>) => primitiveUi.Button(props, runtime),
+    Input: (props: Record<string, unknown>) => primitiveUi.Input(props, runtime),
+    Switch: (props: Record<string, unknown>) => primitiveUi.Switch(props, runtime),
     Modal: (props: Record<string, unknown>) => primitiveUi.Modal(props, runtime),
     SettingsSecretField: (props: Record<string, unknown>) => primitiveUi.SettingsSecretField(props, runtime),
   }

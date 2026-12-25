@@ -14,8 +14,5 @@ export const ROW_KEY = 'dsh-im-telegram-userbot#im-telegram'
 /** The host half's QR route; same origin as this page, so no address is configured here. */
 export const LOGIN_PATH = '/telegram-userbot/login'
 
-/** The host half's settings page; opened as its own document so the row page stays a summary. */
-export const SETTINGS_PATH = '/telegram-userbot/settings'
-
 /** How often the panel re-reads the attempt while one is running. */
 export const POLL_MS = 2000

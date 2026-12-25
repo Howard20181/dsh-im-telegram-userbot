@@ -1,18 +1,13 @@
 /**
- * The row's settings entry and the in-app dialog that displays the settings document.
- *
- * The fields themselves live on a document of their own: their pickers search Telegram, which a
- * row section cannot do without turning every keystroke into a Remote call.
- * The desktop shell denies `window.open` for app URLs; its `dsh-app` protocol forwards non-asset
- * paths to the Host, so an iframe loads the same authenticated route in the web app and desktop.
+ * The row's settings entry and the in-app dialog built from the official DSH UI primitives.
  *
  * @module dsh-im-telegram-userbot/client/settings-section
  */
 
 import { React, ui } from './runtime.ts'
-import { SETTINGS_PATH } from './constants.ts'
 import { copyFor } from './copy.ts'
 import type { SectionProps } from './contract.ts'
+import { SettingsPanel } from './settings-panel.ts'
 
 /**
  * The row's settings entry.
@@ -42,23 +37,7 @@ export function SettingsSection(props: SectionProps): React.ReactElement {
       headless: true,
       className: 'dsh-telegram-settings-modal',
     },
-      React.createElement('div', { key: 'view', className: 'dsh-telegram-settings-view' },
-        React.createElement('div', { key: 'bar', className: 'dsh-telegram-settings-bar' },
-          React.createElement('strong', { key: 'title', className: 'dsh-telegram-settings-bar-title' }, copy.settingsDialogTitle),
-          React.createElement(ui.Button, {
-            key: 'close',
-            size: 'sm',
-            onClick: () => { setOpen(false) },
-            children: copy.settingsClose,
-          }),
-        ),
-        React.createElement('iframe', {
-          key: 'frame',
-          src: SETTINGS_PATH,
-          title: copy.settingsDialogTitle,
-          className: 'dsh-telegram-settings-frame',
-        }),
-      ),
+      React.createElement(SettingsPanel, { key: 'panel', copy, onClose: () => { setOpen(false) } }),
     ),
   )
 }

@@ -25,7 +25,6 @@ import { LoginService } from './login-service.ts'
 import { registerLoginRoutes } from './login-route.ts'
 import { selectAccount } from './selection.ts'
 import { registerSettingsRoutes, SETTINGS_OPTIONS_PATH, SETTINGS_SEARCH_PATH, SETTINGS_STATE_PATH, type SettingsContext } from './settings-route.ts'
-import { renderSettingsPage } from './settings-page.ts'
 import { registerTelegramTools } from './tools.ts'
 import { registerTelegramActionTools } from './telegram-tools.ts'
 import { registerBundledSkills } from './skill.ts'
@@ -155,7 +154,6 @@ export async function apply(ctx: Context, config: RowConfig): Promise<void> {
     config: () => resolved,
     authorize,
     logger,
-    page: renderSettingsPage({ state: SETTINGS_STATE_PATH, search: SETTINGS_SEARCH_PATH, options: SETTINGS_OPTIONS_PATH }),
   })
   if (disposeSettings !== null) ctx.effect(() => disposeSettings, 'dsh-im-telegram-userbot: settings routes')
   // The contact and block tools answer with a readable refusal before a sign-in rather than

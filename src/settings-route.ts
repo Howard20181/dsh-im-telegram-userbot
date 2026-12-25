@@ -16,12 +16,12 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import { withAuthorizedClient } from './authorized-client.ts'
 import type { RowConfig } from './config.ts'
-import { html, json, readJson } from './http.ts'
+import { json, readJson } from './http.ts'
 import { searchDirectory, type DirectoryEntry } from './directory.ts'
 import type { LeveledLogger } from './log.ts'
 import { probeAccount } from './probe.ts'
 
-/** Absolute path of the settings page itself. */
+/** Base path of the settings routes the client panel calls. */
 export const SETTINGS_PATH = '/telegram-userbot/settings'
 
 /** Absolute path the page reads its state from and posts changes to. */
@@ -127,8 +127,6 @@ export interface SettingsDeps {
   authorize: () => Promise<string | null>
   /** Logger the MTProto client reports through. */
   logger: LeveledLogger
-  /** The page document. */
-  page: string
 }
 
 /**
@@ -146,12 +144,6 @@ export function registerSettingsRoutes(deps: SettingsDeps): (() => void) | null 
     return null
   }
   const disposers = [
-    server.register({
-      kind: 'exact',
-      path: SETTINGS_PATH,
-      auth: 'required',
-      handler: (_request, response) => html(response, deps.page),
-    }),
     server.register({
       kind: 'exact',
       path: SETTINGS_STATE_PATH,
