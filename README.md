@@ -165,10 +165,10 @@ API Key 同一套机制），不进 profile，也不进仓库。
 | `im-telegram` 行配置 `apiId` / `apiHash` | 重启 profile | 显式钉住的运维覆盖，优先于凭据存储 |
 | DSH 凭据存储 `TG_API_ID` / `TG_API_HASH` | 重启 profile | 推荐；插件页表单写入这两个 ref |
 
-插件行页面上方的凭据表单与设置弹窗里的「路径、API 凭据与调试」使用同一个 `CredentialSection`，
-读写同一份 DSH 凭据（`TG_API_ID` / `TG_API_HASH`）并监听同一组更新事件，所以两处状态会同步。
-设置弹窗不再编辑行配置 `apiId` / `apiHash`；若旧 profile 曾在行配置里固定过这两个覆盖值，
-设置弹窗会提示它们优先于凭据，需从 profile 行配置删除后两处才完全一致。
+API 凭据只在插件行页面上方的凭据表单中设置一次，写入 DSH 凭据（`TG_API_ID` / `TG_API_HASH`）；
+设置弹窗不再重复显示或编辑 `api_id` / `api_hash`，也不编辑行配置 `apiId` / `apiHash`。如果旧
+profile 曾在行配置里固定过这两个覆盖值，它们仍优先于凭据；需要统一使用凭据时，请从 profile 的
+`im-telegram` 行配置中删除 `apiId` / `apiHash`。
 
 适配器在建连时用这一对，**改完需要重启 profile**（本包在 `apply` 里读一次、交给适配器）。
 命令行脚本（`tg.mjs`）不在 harness 里跑，没有行配置：先看环境变量
@@ -252,7 +252,8 @@ userbot 在群里能看到**所有**消息，而 `dsh-im` 只把「私聊」或�
 
 界面按「准入规则 → 通用设置」排列：聊天选择器只列群组/频道，发送者选择器只列用户；已选项显示为
 带名称（或原始 ID）的可移除标签，输入关键字会自动搜索，清空搜索框点「搜索」可列出最近会话与通讯录。
-路径、API 凭据和调试开关收在「通用设置」的折叠区里。底部「保存更改」只在有改动时可点，保存后
+路径和调试开关收在「通用设置」的折叠区里；API 凭据只在行页面上方的凭据表单中设置，弹窗内不重复。
+底部「保存更改」只在有改动时可点，保存后
 会自动重新读取并确认配置已生效。
 
 自动回复的 `agentPreset`、`provider`、`model` 都是下拉选择：agent 预设与模型提供方来自 DSH
@@ -266,7 +267,7 @@ userbot 在群里能看到**所有**消息，而 `dsh-im` 只把「私聊」或�
 | `sources[].users` | 同上，按名字或用户名搜人 |
 | `sources[].writable` / `store` / `dispatch` | 官方 Switch 开关与下拉；`dispatch` 打开后才显示 agent 预设、模型、工作目录、`delivery` |
 | `richMessages` / `debug` / `projectDir` / `logFile` | 下拉、官方 Switch 与官方 Input 控件 |
-| `api_id` / `api_hash` | 内嵌与行页面上方相同的 `CredentialSection`，两处同步读写 DSH 凭据 `TG_API_ID` / `TG_API_HASH`；值只写不回显 |
+| `api_id` / `api_hash` | 不在设置弹窗中重复出现：统一在插件行页面上方的凭据表单设置，写入 DSH 凭据 `TG_API_ID` / `TG_API_HASH` |
 
 **必须先登录**：选择器要问 Telegram 要联系人与搜索结果，未登录时不能保存并提示先完成扫码。
 不带符号的 id、拼错的 id 不会被猜出来补全——选不到的条目就是 Telegram 没给出这个结果。
