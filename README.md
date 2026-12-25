@@ -323,6 +323,7 @@ account's phone number」；它断言的是**显式传了 `false`**，而不是�
 | | `search` | 走 Telegram 自己的搜索索引，按关键词或发送者翻历史（可限定话题） |
 | | `stats` | 只看结构：条数、时间跨度、活跃发言人、媒体构成（可限定话题） |
 | | `admins` | 管理员列表与各自头衔（匿名发言靠头衔归因） |
+| | `admin_log` | 管理员操作历史（Recent actions）：谁删了/编辑/置顶了消息、封禁/解封/限制/任命了谁、改了哪些群设置；`before` 接上一页的 `nextBefore` |
 | | `rights` | 本账号在该群的权限位与角色 |
 | | `reactors` / `reactions` | 表情回应分布与单条消息的回应者 |
 | | `style` | 统计本账号的说话方式，生成风格档案 |
@@ -344,6 +345,14 @@ account's phone number」；它断言的是**显式传了 `false`**，而不是�
 因此 `limit` 是总条数：例如 `stats` 的 `limit: 5000` 会分 50 页，至少需要约 50 秒。大范围读取请一次
 调用读完，不要并发多开同一个账号的请求。
 
+`admin_log` 读的是 Telegram 的群/频道管理员日志（`channels.getAdminLog`，官方客户端的「最近操作」）。
+只有超级群和频道有管理员日志，当前账号必须是该群管理员；普通群、私聊或非管理员会得到 Telegram 的权限错误。
+事件按最新在前返回，默认 `limit` 为 100；`query` 按关键词过滤，`user` 只看某个管理员的操作，`before`
+只看更早的事件（传上一页 JSON 的 `nextBefore`），`after` 只看更新的事件。文本行包含事件 id、时间、
+操作者和中文摘要，涉及消息的事件附消息链接；`json: true` 还会给出 `type`、`actor`、`target`、`messageId`、
+被删/编辑消息的 `text` / `oldText` / `newText` 等结构化字段。删除消息的正文来自 Telegram 返回的日志条目，
+已删除的消息本身无法再用 `message` 读取。
+
 两个随包技能都不需要手动安装：插件加载时把 `skills/*/SKILL.md` 注册为 DSH 运行时技能（注册在插件行的
 生命周期上，停用或卸载插件即随之撤销），所以只装插件就会出现在技能目录里，内容也随插件版本更新，
 不会和 `~/.dsh/skills/` 下的旧副本脱节。其中 `telegram-read` 是读消息与代回的工作流；
@@ -361,6 +370,10 @@ account's phone number」；它断言的是**显式传了 `false`**，而不是�
 { "action": "read", "topic": "https://t.me/c/1234567890/1234", "limit": 200 }
 // 管理员与头衔
 { "action": "admins", "chat": "-1001234567890" }
+// 管理员操作历史：谁删了消息、封禁或任命了谁、改了哪些设置
+{ "action": "admin_log", "chat": "-1001234567890", "limit": 50 }
+// 只看某个管理员的操作，并从上一页结果继续往前翻
+{ "action": "admin_log", "chat": "-1001234567890", "user": "@admin", "before": 12345, "json": true }
 // 单条
 { "action": "message", "chat": "-1001234567890", "id": 101 }
 // 把图片/表情包存到本地再看

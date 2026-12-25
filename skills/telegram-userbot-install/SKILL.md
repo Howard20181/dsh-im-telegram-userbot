@@ -17,7 +17,7 @@ DSH 界面里亲手填写或扫描。本技能只负责操作和查证，不索�
 - 需要 DSH 桌面端或 Web 端，并且 profile 已启用官方 IM 组合包 `@deepseek-ai/dsh-im-bundle`（桌面端与 Web 端
   发行版自带）。在 DSH 里用 `plugin_manager` 的 `list_bundles` 查；没有就先把它是启用的，否则 `im-telegram`
   行没有可挂靠的 `dsh-im`。
-- 该插件当前可用于 npm 的版本要求 **≥ 0.34.14**（兼容 DSH 0.4 的最新版；全部工具、`telegram-read` 与本安装技能齐全）。不要装 0.34.13 或更早的包。
+- 该插件当前可用于 npm 的版本要求 **≥ 0.34.15**（兼容 DSH 0.4 的最新版；全部工具、`telegram-read` 与本安装技能齐全）。不要装 0.34.14 或更早的包。
 - 如果手上有 `plugin_manager` 工具（DSH 桌面端/Web 会话通常有），优先用它；否则用终端里的 `dsh plugin`
   命令。两条路都走 profile 的正常安装流程，不要手动改 profile 的 `node_modules`。
 
@@ -26,11 +26,11 @@ DSH 界面里亲手填写或扫描。本技能只负责操作和查证，不索�
 先在 `plugin_manager` 调 `action: "list_bundles"`（可加 `target` 过滤），确认 `dsh-im-telegram-userbot` 是否
 已经装过、装的是哪个 `version` 和 `source`：
 
-- 已装且版本 ≥ 0.34.14：跳到第 2 步，不重复安装。
+- 已装且版本 ≥ 0.34.15：跳到第 2 步，不重复安装。
 - 未装：调 `plugin_manager`：
 
   ```json
-  { "action": "install_bundle", "target": "dsh-im-telegram-userbot@0.34.14" }
+  { "action": "install_bundle", "target": "dsh-im-telegram-userbot@0.34.15" }
   ```
 
   若返回里出现 `pendingBuilds`，先向用户说明并征得同意，再带 `approvedBuilds` 重试；不要自作主张批准安装脚本。
@@ -40,7 +40,7 @@ DSH 界面里亲手填写或扫描。本技能只负责操作和查证，不索�
   桌面端通常是 `desktop`）：
 
   ```powershell
-  dsh plugin --profile <profile> add dsh-im-telegram-userbot@0.34.14
+  dsh plugin --profile <profile> add dsh-im-telegram-userbot@0.34.15
   ```
 
   成功的安装要修改该 profile 的依赖与 bundle 列表，随后**重启对应 profile** 才会加载新 bundle。

@@ -12,7 +12,7 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 
 | 工具 | 负责 |
 |---|---|
-| `telegram_chat` | 读：会话、消息、搜索、统计、管理员、权限、表情回应、风格档案 |
+| `telegram_chat` | 读：会话、消息、搜索、统计、管理员、管理员操作历史、权限、表情回应、风格档案 |
 | `telegram_send` | 写：发送 / 回复 / 编辑 / 删除 / 转发 / 置顶 / 标记已读 |
 | `telegram_media` | 媒体：存图、贴纸包、收藏动图、发贴纸 / 动图 |
 | `telegram_moderate` | 群管：禁言 / 踢人 / 解除（可附带清历史、举报） |
@@ -41,6 +41,7 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 | `search` | `chat` `topic?` `query?` `user?` `limit?` `before?` `json?` | 走 Telegram 搜索索引：按关键词或发送者翻历史（可限定话题）；`query` 与 `user` 可同时用、至少给一个 |
 | `message` | `chat` `id` `json?` | 单条消息 |
 | `admins` | `chat` `json?` | 管理员列表与各自头衔 |
+| `admin_log` | `chat` `limit?` `before?` `after?` `query?` `user?` `json?` | 管理员操作历史（最近操作）：谁删/编辑/置顶了消息、封禁/解封/限制/任命了谁、改了哪些群设置；默认 100 条，最新在前 |
 | `rights` | `chat` `json?` | 本账号在该群的权限位与角色 |
 | `reactors` | `chat` `limit?` `json?` | 谁在点表情及中位响应延迟；`⚠ 疑似自动点赞` 是判定结果 |
 | `reactions` | `chat` `id` `json?` | 单条消息的回应与每个回应者的延迟 |
@@ -54,6 +55,12 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 要接着往回翻更早的历史用 `before <本页最小 id>`。`unread` 先查该会话未读数，再读最近的 `min(limit, 未读数)` 条；
 `unread` 不带 `limit` 时自动取全部未读（上限 30000）。`fromMe: true` 只读本账号在这个会话说过的话。
 `json: true` 在支持的动作里给结构化结果。
+
+`admin_log` 只对**超级群/频道**有效，且当前账号必须是管理员（否则 Telegram 会拒绝）；普通群、私聊查不到。
+`query` 按关键词过滤，`user` 只保留某个管理员的操作（id 或 `@username`），`before` 传上一页结果里的
+`nextBefore` 看更早记录，`after` 只看更新的事件。文本行给出事件 id、时间、操作者和中文摘要，涉及消息时
+附消息链接；`json: true` 还会给出 `type`、`actor`、`target`、`messageId`、`text` / `oldText` / `newText`。
+已删除消息的正文只在日志里存在，不能再用 `message` 读取原消息。
 
 ### `telegram_send`（写入）
 
@@ -106,6 +113,8 @@ description: 用本机的 Telegram 用户会话读群和私聊：列出未读数
 6. **补上下文**：要点里出现 `{reply-to:#N}` 但摘要不足时，用 `message`（`chat`, `id: N`）取原文。
 7. **查某个人说过什么**：`search`（`chat`, `user: "<id|@user>"`, `query?`, `limit?`）。它走 Telegram 的搜索索引，
    能直接翻到几个月前的历史；`read` 只能一页页往前读，跨几个月要读十几万条。翻下一页时把本页最小的 id 传给 `before`。
+8. **查管理员操作**：`admin_log`（`chat`, `limit?`, `query?`, `user?`, `before?`）。例如「谁删了那条消息 / 谁踢了人 /
+   最近管理员改了什么」都先读它；按上一页的 `nextBefore` 继续往前翻，不要并发多开。
 
 ### 图片必须随文读，不能批量读
 

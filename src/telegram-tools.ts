@@ -76,6 +76,28 @@ interface AdminRow {
   creator: boolean
 }
 
+/** One actor or target in an admin log entry. */
+interface AdminLogActorRow {
+  id: number
+  name: string
+  username?: string
+}
+
+/** One normalized admin log entry. */
+interface AdminLogEventRow {
+  id: string
+  date: number
+  type: string
+  actor: AdminLogActorRow
+  summary: string
+  target?: AdminLogActorRow
+  messageId?: number
+  text?: string
+  oldText?: string
+  newText?: string
+  details?: Record<string, unknown>
+}
+
 /** One reaction count. */
 interface ReactionCount {
   emoji: string
@@ -150,6 +172,14 @@ export interface TelegramReader {
   }): Promise<{ messages: ReaderMessage[]; hasMore: boolean }>
   message(query: { chatId: Peer; messageId: number }): Promise<{ message: ReaderMessage }>
   admins(query: { chatId: Peer }): Promise<{ admins: AdminRow[] }>
+  adminLog(query: {
+    chatId: Peer
+    limit?: number
+    beforeId?: string | number
+    afterId?: string | number
+    text?: string
+    fromUser?: string | number
+  }): Promise<{ events: AdminLogEventRow[]; hasMore: boolean; nextBefore?: string }>
   mentions(query: { chatId: Peer; limit?: number; beforeId?: number }): Promise<{ messages: ReaderMessage[] }>
   upload(data: Uint8Array, meta?: { name?: string; mime?: string }): Promise<{ token: string }>
   send(body: {
@@ -420,6 +450,18 @@ function sentLink(chatId: Peer, messageId: number): string {
   return channel === null ? '' : ` https://t.me/c/${channel}/${messageId}`
 }
 
+/** Label one admin log actor or target for a text line. */
+function adminLogActorLabel(actor: AdminLogActorRow): string {
+  return `${actor.name}${actor.username === undefined || actor.username === '' ? '' : ` (@${actor.username})`}`
+}
+
+/** An admin log event id from a tool argument, kept as a decimal string. */
+function eventIdOf(value: unknown, name: string): string {
+  const text = typeof value === 'number' ? String(value) : typeof value === 'string' ? value.trim() : ''
+  if (!/^\d+$/.test(text)) throw new Error(`${name} 需要管理员日志事件 id（正整数）`)
+  return text
+}
+
 /** A dry-run notice with the following action line. */
 function preview(lines: string[], confirmLine: string): string {
   return [...lines, confirmLine].join('\n')
@@ -438,29 +480,29 @@ interface ActionContext {
 function chatTool(actions: Record<string, Action>): ToolRegistration {
   return {
     name: 'telegram_chat',
-    description: 'Read Telegram chats and messages with the account\'s own session: list chats with unread counts, read a chat\'s or forum topic\'s history or unread window, get one message, search by keyword or sender, list unread @mentions, summarize message stats, list admins, show this account\'s rights, or compute a writing-style profile. Actions: chats, read, message, mentions, search, stats, admins, rights, reactors, reactions, style. Text lines include ids, timestamps, reply/mention/media/topic notes and t.me links.',
+    description: 'Read Telegram chats and messages with the account\'s own session: list chats with unread counts, read a chat\'s or forum topic\'s history or unread window, get one message, search by keyword or sender, list unread @mentions, summarize message stats, list admins, read the admin log (Recent actions: who deleted, edited, banned, promoted, pinned or changed chat settings), show this account\'s rights, or compute a writing-style profile. Actions: chats, read, message, mentions, search, stats, admins, admin_log, rights, reactors, reactions, style. Text lines include ids, timestamps, reply/mention/media/topic notes and t.me links.',
     parameters: {
       action: {
         type: 'string',
         required: true,
-        enum: ['chats', 'read', 'message', 'mentions', 'search', 'stats', 'admins', 'rights', 'reactors', 'reactions', 'style'],
+        enum: ['chats', 'read', 'message', 'mentions', 'search', 'stats', 'admins', 'admin_log', 'rights', 'reactors', 'reactions', 'style'],
         description: 'What to read.',
       },
-      chat: { type: 'string', description: 'Chat id (a supergroup is -100…) or @username. read/search/stats also accept a t.me link (a topic root link reads that topic). Required for read/message/mentions/search/stats/admins/rights/reactors/reactions unless a topic link supplies the chat, optional for style.' },
+      chat: { type: 'string', description: 'Chat id (a supergroup is -100…) or @username. read/search/stats also accept a t.me link (a topic root link reads that topic). Required for read/message/mentions/search/stats/admins/admin_log/rights/reactors/reactions unless a topic link supplies the chat, optional for style. admin_log requires a supergroup or channel where this account is an administrator.' },
       topic: { type: 'string', description: 'For read/search/stats: forum topic id (its root message id) or a t.me topic link, e.g. 1234 or https://t.me/c/1234567890/1234. A topic link also supplies the chat when chat is omitted.' },
       id: { type: 'integer', description: 'Message id, for message and reactions.' },
-      query: { type: 'string', description: 'For search: keyword to look for. Give query or user.' },
-      user: { type: 'string', description: 'For search: only messages from this user id or @username.' },
-      limit: { type: 'integer', description: 'Maximum rows to return. Defaults: chats 50, read/mentions/search 100, stats 100, reactors 100. For read with out+chunk it is the total to read.' },
+      query: { type: 'string', description: 'For search: keyword to look for. Give query or user. For admin_log: optional keyword to filter the admin log.' },
+      user: { type: 'string', description: 'For search: only messages from this user id or @username. For admin_log: only actions performed by this administrator id or @username.' },
+      limit: { type: 'integer', description: 'Maximum rows to return. Defaults: chats 50, read/mentions/search 100, stats 100, reactors 100, admin_log 100. For read with out+chunk it is the total to read.' },
       unread: { type: 'boolean', description: 'For chats: only chats with unread messages. For read: read the unread window (not supported for forum topics).' },
       fromMe: { type: 'boolean', description: 'For read: only this account\'s own messages.' },
-      before: { type: 'integer', description: 'For read/search: read older than this message id.' },
-      after: { type: 'integer', description: 'For read: read newer than this message id.' },
+      before: { type: 'integer', description: 'For read/search: read older than this message id. For admin_log: read events older than this event id (use nextBefore from the previous result).' },
+      after: { type: 'integer', description: 'For read: read newer than this message id. For admin_log: only events newer than this event id.' },
       chunk: { type: 'integer', description: 'For read: write parts of at most this many messages to files under out; useful for very long windows.' },
       out: { type: 'string', description: 'For read: a directory for chunk parts when chunk is set, otherwise a JSON file path; for style: Markdown output path.' },
       media: { type: 'boolean', description: 'For read with chunk: also download media of the messages into out/media. Attachments over 10 MB are skipped.' },
       all: { type: 'boolean', description: 'For style: sample this account\'s last chats instead of one chat.' },
-      json: { type: 'boolean', description: 'Return structured JSON where the action supports it (chats, read without chunk, message, mentions, search, stats, admins, rights, reactors, reactions).' },
+      json: { type: 'boolean', description: 'Return structured JSON where the action supports it (chats, read without chunk, message, mentions, search, stats, admins, admin_log, rights, reactors, reactions).' },
     },
     output: TEXT_OUTPUT,
     async execute(raw) {
@@ -757,6 +799,35 @@ function buildReadActions(context: ActionContext): Record<string, Action> {
         const tags = [admin.creator ? '创建者' : '', admin.anonymous ? '匿名' : ''].filter(Boolean).join(' ')
         return `${admin.id} ${admin.name}${admin.username ? ` (@${admin.username})` : ''} rank=${JSON.stringify(admin.rank)}${tags === '' ? '' : ` ${tags}`}`
       }).join('\n')
+    }),
+
+    admin_log: args => context.run(async reader => {
+      const chatId = chatOf(args.chat)
+      const before = args.before === undefined ? undefined : eventIdOf(args.before, 'before')
+      const after = args.after === undefined ? undefined : eventIdOf(args.after, 'after')
+      const text = typeof args.query === 'string' && args.query.trim() !== '' ? args.query.trim() : undefined
+      const userText = typeof args.user === 'string' && args.user.trim() !== '' ? args.user.trim() : undefined
+      const fromUser = userText === undefined ? undefined : /^-?\d+$/.test(userText) ? userText : userText.startsWith('@') ? userText : `@${userText}`
+      const result = await reader.adminLog({
+        chatId,
+        limit: limitOf(args.limit, 100),
+        ...(before === undefined ? {} : { beforeId: before }),
+        ...(after === undefined ? {} : { afterId: after }),
+        ...(text === undefined ? {} : { text }),
+        ...(fromUser === undefined ? {} : { fromUser }),
+      })
+      if (args.json === true) return JSON.stringify(result, null, 2)
+      if (result.events.length === 0) return '(没有管理员历史记录)'
+      const channel = channelIdOf(chatId)
+      const lines = result.events.map(event => {
+        const time = new Date(event.date).toISOString().slice(5, 16).replace('T', ' ')
+        const link = event.messageId === undefined || channel === null
+          ? ''
+          : ` https://t.me/c/${channel}/${event.messageId}`
+        return `#${event.id} [${time}] ${adminLogActorLabel(event.actor)}: ${event.summary}${link}`
+      })
+      if (result.hasMore && result.nextBefore !== undefined) lines.push(`(还有更早记录；用 before=${result.nextBefore} 继续)`)
+      return lines.join('\n')
     }),
 
     rights: args => context.run(async reader => {

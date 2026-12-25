@@ -47,6 +47,9 @@ const PAGE_INTERVAL_MS = 1000
 /** Flood waits one page request absorbs before the error reaches the caller. */
 const PAGE_FLOOD_ATTEMPTS = 8
 
+/** Admin log events one request may ask the platform for. */
+const ADMIN_LOG_PAGE_LIMIT = 100
+
 /**
  * The seconds an mtcute RPC error asks the caller to wait.
  *
@@ -440,6 +443,398 @@ interface StagedUpload {
   at: number
 }
 
+/** One actor or target in an admin log entry. */
+function adminActorOf(user: any): { id: number, name: string, username?: string } {
+  const id = Number(safe(user, 'id') ?? 0)
+  const named = typeof safe(user, 'name') === 'string' ? safe(user, 'name') : ''
+  const name = nameOf(user) || named || titleOf(user) || String(id)
+  const username = usernameOf(user)
+  return { id, name, ...(username === '' ? {} : { username }) }
+}
+
+/** A human-readable actor or target label. */
+function adminActorLabel(actor: { name: string, username?: string }): string {
+  return `${actor.name}${actor.username === undefined || actor.username === '' ? '' : ` (@${actor.username})`}`
+}
+
+/** Collapse whitespace and shorten a value for one text line. */
+function adminPreview(value: any, max = 80): string {
+  const text = String(value ?? '').replace(/\s+/g, ' ').trim()
+  return text.length > max ? `${text.slice(0, max)}…` : text
+}
+
+/** The Chinese label for a boolean setting. */
+function adminOnOff(value: any): string {
+  return value === true ? '开启' : '关闭'
+}
+
+/** True permission flags of a raw TL rights or restrictions object. */
+function adminTrueFlags(raw: any): Record<string, boolean> | undefined {
+  if (raw === null || typeof raw !== 'object') return undefined
+  const flags: Record<string, boolean> = {}
+  for (const [key, value] of Object.entries(raw)) {
+    if (key !== '_' && value === true) flags[key] = true
+  }
+  return Object.keys(flags).length === 0 ? undefined : flags
+}
+
+/** The id, text and sender of a message carried inside an admin log action. */
+function adminMessageInfo(message: any): { id: number, text: string, sender?: any } {
+  const rawId = Number(safe(message, 'id') ?? 0)
+  const rawText = safe(message, 'text')
+  const sender = safe(message, 'sender')
+  return {
+    id: Number.isFinite(rawId) ? rawId : 0,
+    text: typeof rawText === 'string' ? rawText : '',
+    ...(sender === undefined || sender === null ? {} : { sender }),
+  }
+}
+
+/** A stable snake_case type for a raw action mtcute did not translate. */
+function adminRawActionType(rawAction: any): string {
+  const rawType = typeof rawAction?._ === 'string' ? rawAction._ : ''
+  if (rawType === '') return 'unknown'
+  return rawType
+    .replace(/^channelAdminLogEventAction/, '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase()
+}
+
+/**
+ * One mtcute admin log event as plain JSON plus a one-line Chinese summary.
+ *
+ * @param event - ChatEvent returned by getChatEventLog.
+ * @returns the normalized row.
+ */
+function describeAdminLogEvent(event: any): {
+  id: string
+  date: number
+  type: string
+  actor: { id: number, name: string, username?: string }
+  summary: string
+  target?: { id: number, name: string, username?: string }
+  messageId?: number
+  text?: string
+  oldText?: string
+  newText?: string
+  details?: Record<string, any>
+} {
+  const raw = safe(event, 'raw') ?? {}
+  const action = safe(event, 'action')
+  const rawAction = safe(raw, 'action') ?? {}
+  const type = typeof action?.type === 'string' && action.type !== '' ? action.type : adminRawActionType(rawAction)
+  const actor = adminActorOf(safe(event, 'actor'))
+  const idValue = safe(event, 'id')
+  const dateValue = safe(event, 'date')
+  const row: {
+    id: string
+    date: number
+    type: string
+    actor: { id: number, name: string, username?: string }
+    summary: string
+    target?: { id: number, name: string, username?: string }
+    messageId?: number
+    text?: string
+    oldText?: string
+    newText?: string
+    details?: Record<string, any>
+  } = {
+    id: idValue === undefined || idValue === null ? '0' : String(idValue),
+    date: dateValue instanceof Date ? dateValue.getTime() : 0,
+    type,
+    actor,
+    summary: type,
+  }
+  const setDetails = (values: Record<string, any>): void => {
+    const kept: Record<string, any> = {}
+    for (const [key, value] of Object.entries(values)) {
+      if (value !== undefined) kept[key] = value
+    }
+    if (Object.keys(kept).length > 0) row.details = kept
+  }
+  const targetOfMember = (member: any): { id: number, name: string, username?: string } | undefined => {
+    const user = safe(member, 'user')
+    return user === undefined || user === null ? undefined : adminActorOf(user)
+  }
+  const targetOfMessage = (message: any): { id: number, name: string, username?: string } | undefined => {
+    const sender = safe(message, 'sender')
+    return sender === undefined || sender === null ? undefined : adminActorOf(sender)
+  }
+  const linkText = (link: any): string => {
+    const value = safe(link, 'link')
+    return typeof value === 'string' ? value : ''
+  }
+  switch (type) {
+    case 'user_joined':
+      row.summary = '加入群组'
+      break
+    case 'user_left':
+      row.summary = '离开群组'
+      break
+    case 'user_joined_invite':
+      row.summary = '通过邀请链接加入'
+      break
+    case 'user_joined_approved': {
+      const approvedBy = safe(action, 'approvedBy')
+      row.summary = approvedBy === undefined || approvedBy === null
+        ? '通过邀请链接加入'
+        : `通过邀请链接加入（批准人 ${adminActorLabel(adminActorOf(approvedBy))}）`
+      break
+    }
+    case 'user_invited': {
+      const target = targetOfMember(safe(action, 'member'))
+      if (target !== undefined) {
+        row.target = target
+        row.summary = `邀请 ${adminActorLabel(target)} 加入`
+      } else {
+        row.summary = '邀请成员加入'
+      }
+      break
+    }
+    case 'title_changed': {
+      const oldValue = safe(action, 'old') ?? ''
+      const newValue = safe(action, 'new') ?? ''
+      row.summary = `修改群标题：${adminPreview(oldValue, 60)} → ${adminPreview(newValue, 60)}`
+      setDetails({ old: oldValue, new: newValue })
+      break
+    }
+    case 'description_changed': {
+      const oldValue = safe(action, 'old') ?? ''
+      const newValue = safe(action, 'new') ?? ''
+      row.summary = `修改群简介：${adminPreview(oldValue, 60)} → ${adminPreview(newValue, 60)}`
+      setDetails({ old: oldValue, new: newValue })
+      break
+    }
+    case 'username_changed': {
+      const oldValue = safe(action, 'old') ?? ''
+      const newValue = safe(action, 'new') ?? ''
+      row.summary = `修改用户名：${oldValue || '(无)'} → ${newValue || '(无)'}`
+      setDetails({ old: oldValue, new: newValue })
+      break
+    }
+    case 'usernames_changed': {
+      const oldValue = Array.isArray(safe(action, 'old')) ? action.old : []
+      const newValue = Array.isArray(safe(action, 'new')) ? action.new : []
+      row.summary = `修改用户名列表：${oldValue.join(', ') || '(无)'} → ${newValue.join(', ') || '(无)'}`
+      setDetails({ old: oldValue, new: newValue })
+      break
+    }
+    case 'photo_changed':
+      row.summary = '更换群头像'
+      break
+    case 'invites_toggled':
+      row.summary = `邀请开关：${adminOnOff(safe(action, 'old'))} → ${adminOnOff(safe(action, 'new'))}`
+      setDetails({ old: safe(action, 'old'), new: safe(action, 'new') })
+      break
+    case 'signatures_toggled':
+      row.summary = `签名开关：${adminOnOff(safe(action, 'old'))} → ${adminOnOff(safe(action, 'new'))}`
+      setDetails({ old: safe(action, 'old'), new: safe(action, 'new') })
+      break
+    case 'msg_pinned': {
+      const info = adminMessageInfo(safe(action, 'message'))
+      row.messageId = info.id
+      row.text = info.text
+      const sender = targetOfMessage(safe(action, 'message'))
+      if (sender !== undefined) row.target = sender
+      row.summary = `更新置顶消息 #${info.id}${info.text === '' ? '' : `：${adminPreview(info.text, 80)}`}`
+      break
+    }
+    case 'msg_edited': {
+      const oldInfo = adminMessageInfo(safe(action, 'old'))
+      const newInfo = adminMessageInfo(safe(action, 'new'))
+      row.messageId = newInfo.id || oldInfo.id
+      row.oldText = oldInfo.text
+      row.newText = newInfo.text
+      const sender = targetOfMessage(safe(action, 'new')) ?? targetOfMessage(safe(action, 'old'))
+      if (sender !== undefined) row.target = sender
+      row.summary = `编辑消息 #${row.messageId}：${adminPreview(oldInfo.text, 60)} → ${adminPreview(newInfo.text, 60)}`
+      break
+    }
+    case 'msg_deleted': {
+      const info = adminMessageInfo(safe(action, 'message'))
+      row.messageId = info.id
+      row.text = info.text
+      const sender = targetOfMessage(safe(action, 'message'))
+      if (sender !== undefined) row.target = sender
+      const who = sender === undefined ? '' : `${adminActorLabel(sender)}${info.text === '' ? '' : '：'}`
+      row.summary = `删除消息 #${info.id}${who === '' && info.text === '' ? '' : `（${who}${adminPreview(info.text, 80)}）`}`
+      break
+    }
+    case 'poll_stopped': {
+      const info = adminMessageInfo(safe(action, 'message'))
+      row.messageId = info.id
+      row.summary = `结束投票 #${info.id}`
+      break
+    }
+    case 'msg_sent': {
+      const info = adminMessageInfo(safe(action, 'message'))
+      row.messageId = info.id
+      row.text = info.text
+      row.summary = `发送消息 #${info.id}${info.text === '' ? '' : `：${adminPreview(info.text, 80)}`}`
+      break
+    }
+    case 'user_perms_changed': {
+      const oldMember = safe(action, 'old')
+      const newMember = safe(action, 'new')
+      const target = targetOfMember(newMember) ?? targetOfMember(oldMember)
+      if (target !== undefined) row.target = target
+      const oldStatus = String(safe(oldMember, 'status') ?? '')
+      const newStatus = String(safe(newMember, 'status') ?? '')
+      const restrictions = adminTrueFlags(safe(newMember, 'restrictions'))
+      setDetails({ oldStatus, newStatus, ...(restrictions === undefined ? {} : { restrictions }) })
+      const who = target === undefined ? '成员' : adminActorLabel(target)
+      if (oldStatus !== 'banned' && newStatus === 'banned') row.summary = `封禁 ${who}`
+      else if (oldStatus === 'banned' && newStatus !== 'banned') row.summary = `解除封禁 ${who}`
+      else if (oldStatus !== 'restricted' && newStatus === 'restricted') row.summary = `限制 ${who}`
+      else if (oldStatus === 'restricted' && newStatus !== 'restricted') row.summary = `解除限制 ${who}`
+      else row.summary = `修改 ${who} 的成员权限（${oldStatus || '?'} → ${newStatus || '?'}）`
+      break
+    }
+    case 'user_admin_perms_changed': {
+      const oldMember = safe(action, 'old')
+      const newMember = safe(action, 'new')
+      const target = targetOfMember(newMember) ?? targetOfMember(oldMember)
+      if (target !== undefined) row.target = target
+      const oldStatus = String(safe(oldMember, 'status') ?? '')
+      const newStatus = String(safe(newMember, 'status') ?? '')
+      const rights = adminTrueFlags(safe(newMember, 'permissions'))
+      setDetails({ oldStatus, newStatus, ...(rights === undefined ? {} : { rights }) })
+      const who = target === undefined ? '成员' : adminActorLabel(target)
+      if (oldStatus !== 'admin' && newStatus === 'admin') row.summary = `任命 ${who} 为管理员`
+      else if (oldStatus === 'admin' && newStatus !== 'admin') row.summary = `撤销 ${who} 的管理员身份`
+      else row.summary = `修改 ${who} 的管理员权限`
+      break
+    }
+    case 'participant_rank_edited': {
+      const user = safe(action, 'user')
+      const target = user === undefined || user === null ? undefined : adminActorOf(user)
+      if (target !== undefined) row.target = target
+      const prevRank = String(safe(action, 'prevRank') ?? '')
+      const newRank = String(safe(action, 'newRank') ?? '')
+      setDetails({ prevRank, newRank })
+      row.summary = `修改 ${target === undefined ? '成员' : adminActorLabel(target)} 的头衔：${prevRank || '(无)'} → ${newRank || '(无)'}`
+      break
+    }
+    case 'stickerset_changed':
+      row.summary = '更换群贴纸包'
+      break
+    case 'history_toggled':
+      row.summary = `新成员历史可见性：${adminOnOff(safe(action, 'old'))} → ${adminOnOff(safe(action, 'new'))}`
+      setDetails({ old: safe(action, 'old'), new: safe(action, 'new') })
+      break
+    case 'def_perms_changed':
+      row.summary = '修改群默认权限'
+      break
+    case 'linked_chat_changed':
+      row.summary = `修改关联群：${safe(action, 'old') || '(无)'} → ${safe(action, 'new') || '(无)'}`
+      setDetails({ old: safe(action, 'old'), new: safe(action, 'new') })
+      break
+    case 'location_changed':
+      row.summary = '修改群位置'
+      break
+    case 'slow_mode_changed': {
+      const oldValue = safe(action, 'old')
+      const newValue = safe(action, 'new')
+      row.summary = `慢速模式：${oldValue} 秒 → ${newValue} 秒`
+      setDetails({ old: oldValue, new: newValue })
+      break
+    }
+    case 'call_started':
+      row.summary = '发起语音聊天'
+      break
+    case 'call_ended':
+      row.summary = '结束语音聊天'
+      break
+    case 'call_setting_changed':
+      row.summary = `语音聊天加入时静音：${adminOnOff(safe(action, 'joinMuted'))}`
+      break
+    case 'invite_deleted':
+    case 'invite_edited':
+    case 'invite_revoked': {
+      const label = type === 'invite_deleted' ? '删除邀请链接' : type === 'invite_edited' ? '编辑邀请链接' : '撤销邀请链接'
+      const newLink = linkText(safe(action, 'new'))
+      const oldLink = linkText(safe(action, 'old'))
+      const link = linkText(safe(action, 'link'))
+      const shown = link || newLink || oldLink
+      row.summary = `${label}${shown === '' ? '' : ` ${shown}`}`
+      if (shown !== '') setDetails({ link: shown })
+      break
+    }
+    case 'ttl_changed': {
+      const oldValue = safe(action, 'old')
+      const newValue = safe(action, 'new')
+      row.summary = `消息自动删除时间：${oldValue} 秒 → ${newValue} 秒`
+      setDetails({ old: oldValue, new: newValue })
+      break
+    }
+    case 'no_forwards_toggled':
+      row.summary = `禁止转发：${adminOnOff(safe(action, 'enabled'))}`
+      setDetails({ enabled: safe(action, 'enabled') })
+      break
+    case 'forum_toggled':
+      row.summary = `论坛模式：${adminOnOff(safe(action, 'enabled'))}`
+      setDetails({ enabled: safe(action, 'enabled') })
+      break
+    case 'topic_created':
+    case 'topic_deleted': {
+      const topic = safe(action, 'topic')
+      const title = adminPreview(safe(topic, 'title') ?? '', 60)
+      row.summary = `${type === 'topic_created' ? '创建话题' : '删除话题'}${title === '' ? '' : `「${title}」`}`
+      break
+    }
+    case 'topic_edited': {
+      const oldTitle = adminPreview(safe(safe(action, 'old'), 'title') ?? '', 60)
+      const newTitle = adminPreview(safe(safe(action, 'new'), 'title') ?? '', 60)
+      row.summary = `编辑话题：${oldTitle || '(无)'} → ${newTitle || '(无)'}`
+      setDetails({ oldTitle, newTitle })
+      break
+    }
+    case 'signature_profiles_toggled':
+      row.summary = `签名资料：${adminOnOff(safe(action, 'new'))}`
+      break
+    case 'sub_extend':
+      row.summary = '延长订阅'
+      break
+    case 'available_reactions_changed':
+      row.summary = '修改可用表情回应'
+      break
+    case 'emoji_status_changed':
+      row.summary = '修改表情状态'
+      break
+    case 'emoji_stickerset_changed':
+      row.summary = '修改表情贴纸包'
+      break
+    case 'peer_color_changed':
+    case 'profile_peer_color_changed':
+      row.summary = '修改颜色设置'
+      break
+    case 'wallpaper_changed':
+      row.summary = '修改壁纸'
+      break
+    case 'toggle_anti_spam':
+      row.summary = `防垃圾模式：${adminOnOff(safe(action, 'enabled'))}`
+      setDetails({ enabled: safe(action, 'enabled') })
+      break
+    case 'toggle_autotranslation':
+      row.summary = `自动翻译：${adminOnOff(safe(action, 'enabled'))}`
+      setDetails({ enabled: safe(action, 'enabled') })
+      break
+    case 'participant_mute':
+      row.summary = '静音语音聊天成员'
+      break
+    case 'participant_unmute':
+      row.summary = '取消静音语音聊天成员'
+      break
+    case 'participant_volume':
+      row.summary = '调整语音聊天成员音量'
+      break
+    default:
+      row.summary = type
+      break
+  }
+  return row
+}
+
 /** One authorized account, read through mtcute. */
 export class TelegramReader {
   /** The high-level client, built over the account's storage. */
@@ -798,6 +1193,56 @@ export class TelegramReader {
           creator: member.status === 'creator',
         }
       }),
+    }
+  }
+
+  /**
+   * The chat's admin log ("Recent actions"): who changed what, newest first.
+   *
+   * Only supergroups and channels have one, and the account must be an administrator there.
+   * Events are read in paced pages of at most {@link ADMIN_LOG_PAGE_LIMIT}; a flood wait on one
+   * page is absorbed without discarding earlier pages.
+   *
+   * @param query - `{chatId, limit?, beforeId?, afterId?, text?, fromUser?}`.
+   * @returns normalized events, whether more may exist, and the cursor for the next older page.
+   */
+  async adminLog(query: {
+    chatId: number | string
+    limit?: number
+    beforeId?: string | number
+    afterId?: string | number
+    text?: string
+    fromUser?: string | number
+  }): Promise<{ events: ReturnType<typeof describeAdminLogEvent>[], hasMore: boolean, nextBefore?: string }> {
+    const total = Math.min(query.limit ?? 100, MAX_HISTORY)
+    const collected: any[] = []
+    let before = query.beforeId === undefined ? undefined : String(query.beforeId)
+    const text = typeof query.text === 'string' ? query.text.trim() : ''
+    const actor = query.fromUser === undefined
+      ? undefined
+      : /^-?\d+$/.test(String(query.fromUser)) ? Number(query.fromUser) : String(query.fromUser)
+    const minId = query.afterId === undefined ? undefined : Long.fromString(String(query.afterId))
+    while (collected.length < total) {
+      const limit = Math.min(ADMIN_LOG_PAGE_LIMIT, total - collected.length)
+      const page = await this.#readPage(() => this.client.getChatEventLog(query.chatId, {
+        limit,
+        ...(before === undefined ? {} : { maxId: Long.fromString(before) }),
+        ...(minId === undefined ? {} : { minId }),
+        ...(text === '' ? {} : { query: text }),
+        ...(actor === undefined ? {} : { users: [actor] }),
+      }))
+      if (page.length === 0) break
+      collected.push(...page)
+      const last = page[page.length - 1]
+      before = String(last.id)
+      if (page.length < limit) break
+    }
+    const events = collected.map(describeAdminLogEvent)
+    const lastEvent = events[events.length - 1]
+    return {
+      events,
+      hasMore: events.length >= total && total > 0,
+      ...(lastEvent === undefined ? {} : { nextBefore: lastEvent.id }),
     }
   }
 

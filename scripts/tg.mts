@@ -10,6 +10,7 @@
  *   node scripts/tg.mjs read --chat <id|@username|链接> [--topic ID|链接] [--limit N] [--unread] [--chunk N --out DIR [--media]] [--before ID] [--after ID] [--json]
  *   node scripts/tg.mjs message --chat <id|@username> --id ID [--json]
  *   node scripts/tg.mjs admins --chat <id|@username> [--json]
+ *   node scripts/tg.mjs admin-log --chat <id|@username> [--limit N] [--before EVENT_ID] [--after EVENT_ID] [--query "<关键词>"] [--user <id|@username>] [--json]
  *   node scripts/tg.mjs mentions --chat <id|@username> [--limit N] [--json]
  *   node scripts/tg.mjs search --chat <id|@username|链接> [--topic ID|链接] [--query "<关键词>"] [--user <id|@username>] [--limit N] [--before ID] [--json]
  *   node scripts/tg.mjs stats --chat <id|@username|链接> [--topic ID|链接] [--limit N] [--json]
@@ -65,7 +66,7 @@ const command = args[0]
 
 /** Every subcommand this tool dispatches; the usage line and the file header both list them. */
 const COMMANDS = [
-  'chats', 'read', 'stats', 'mentions', 'search', 'message', 'admins', 'media', 'style', 'rights',
+  'chats', 'read', 'stats', 'mentions', 'search', 'message', 'admins', 'admin-log', 'media', 'style', 'rights',
   'ban', 'unban', 'pin', 'mark-read', 'reactors', 'reactions', 'stickers', 'gifs', 'sticker-file', 'gif-file',
   'send', 'reply', 'edit', 'delete', 'forward', 'send-sticker', 'send-gif',
 ] as const
@@ -989,6 +990,45 @@ try {
       for (const admin of admins) {
         const tags = [admin.creator ? '创建者' : '', admin.anonymous ? '匿名' : ''].filter(Boolean).join(' ')
         console.log(`${admin.id} ${admin.name}${admin.username ? ` (@${admin.username})` : ''} rank=${JSON.stringify(admin.rank)}${tags === '' ? '' : ` ${tags}`}`)
+      }
+    }
+  } else if (command === 'admin-log') {
+    const chatId = chatIdOf(chatArg)
+    const queryFlag = flag('query', undefined)
+    const userFlag = flag('user', undefined)
+    const beforeFlag = flag('before', undefined)
+    const afterFlag = flag('after', undefined)
+    const text = queryFlag === undefined || queryFlag === true ? undefined : String(queryFlag)
+    const fromUser = userFlag === undefined || userFlag === true
+      ? undefined
+      : (/^-?\d+$/.test(String(userFlag))
+          ? String(userFlag)
+          : String(userFlag).startsWith('@') ? String(userFlag) : `@${String(userFlag)}`)
+    const before = beforeFlag === undefined || beforeFlag === true ? undefined : String(beforeFlag)
+    const after = afterFlag === undefined || afterFlag === true ? undefined : String(afterFlag)
+    const result = await reader.adminLog({
+      chatId,
+      limit,
+      ...(text === undefined ? {} : { text }),
+      ...(fromUser === undefined ? {} : { fromUser }),
+      ...(before === undefined ? {} : { beforeId: before }),
+      ...(after === undefined ? {} : { afterId: after }),
+    })
+    if (json) {
+      console.log(JSON.stringify(result, null, 2))
+    } else {
+      if (result.events.length === 0) console.log('(没有管理员历史记录)')
+      for (const event of result.events) {
+        const time = new Date(event.date).toISOString().slice(5, 16).replace('T', ' ')
+        const actor = `${event.actor.name}${event.actor.username ? ` (@${event.actor.username})` : ''}`
+        const chat = typeof chatId === 'string' && chatId.startsWith('@')
+          ? { id: 0, username: chatId.slice(1) }
+          : { id: typeof chatId === 'number' ? chatId : 0 }
+        const link = event.messageId === undefined ? '' : messageLink(chat, event.messageId)
+        console.log(`#${event.id} [${time}] ${actor}: ${event.summary}${link === '' ? '' : ` ${link}`}`)
+      }
+      if (result.hasMore && result.nextBefore !== undefined) {
+        console.log(`(还有更早记录；用 --before ${result.nextBefore} 继续)`)
       }
     }
   } else if (command === 'message') {

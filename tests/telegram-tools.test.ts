@@ -27,6 +27,7 @@ interface FakeReader {
   calls: Array<[string, unknown]>
   dialogs: Array<Record<string, unknown>>
   messages: Array<Record<string, unknown>>
+  adminLog: Array<Record<string, unknown>>
   hasMore: boolean
   sendMessageId: number
 }
@@ -51,6 +52,7 @@ function makeReader(options: Partial<FakeReader> = {}): { reader: Record<string,
     calls: [],
     dialogs: options.dialogs ?? [],
     messages: options.messages ?? [],
+    adminLog: options.adminLog ?? [],
     hasMore: options.hasMore ?? false,
     sendMessageId: options.sendMessageId ?? 77,
   }
@@ -79,6 +81,10 @@ function makeReader(options: Partial<FakeReader> = {}): { reader: Record<string,
     async admins(query: unknown) {
       record('admins', query)
       return { admins: [] }
+    },
+    async adminLog(query: unknown) {
+      record('adminLog', query)
+      return { events: state.adminLog, hasMore: false }
     },
     async mentions(query: unknown) {
       record('mentions', query)
@@ -215,7 +221,7 @@ test.after(async () => {
 test('four account tools register with their action sets', () => {
   const { tools } = mount()
   assert.deepEqual([...tools.keys()].sort(), ['telegram_chat', 'telegram_media', 'telegram_moderate', 'telegram_send'])
-  assert.deepEqual(tools.get('telegram_chat')?.parameters.action?.enum, ['chats', 'read', 'message', 'mentions', 'search', 'stats', 'admins', 'rights', 'reactors', 'reactions', 'style'])
+  assert.deepEqual(tools.get('telegram_chat')?.parameters.action?.enum, ['chats', 'read', 'message', 'mentions', 'search', 'stats', 'admins', 'admin_log', 'rights', 'reactors', 'reactions', 'style'])
   assert.deepEqual(tools.get('telegram_send')?.parameters.action?.enum, ['send', 'reply', 'edit', 'delete', 'forward', 'pin', 'mark-read'])
   assert.deepEqual(tools.get('telegram_media')?.parameters.action?.enum, ['media', 'stickers', 'gifs', 'sticker-file', 'gif-file', 'send-sticker', 'send-gif'])
   assert.deepEqual(tools.get('telegram_moderate')?.parameters.action?.enum, ['ban', 'unban'])
@@ -461,4 +467,45 @@ test('read with media skips oversized attachments and downloads the rest', async
   assert.match(answer, /total=2/)
   const downloads = fake.state.calls.filter(([name]) => name === 'download')
   assert.deepEqual(downloads.map(([, query]) => (query as { messageId: number }).messageId), [1])
+})
+
+test('admin_log forwards filters and renders an event line with its actor and message link', async () => {
+  const fake = makeReader({ adminLog: [{
+    id: '900',
+    date: Date.UTC(2026, 11, 25, 9, 30),
+    type: 'msg_deleted',
+    actor: { id: 1, name: 'Admin', username: 'admin' },
+    summary: '删除消息 #42（Ann：secret）',
+    target: { id: 2, name: 'Ann', username: 'ann' },
+    messageId: 42,
+    text: 'secret',
+  }] })
+  const { tools, state } = mount({ fake })
+  const text = await tools.get('telegram_chat')!.execute({
+    action: 'admin_log', chat: '-1001234567890', limit: 5, before: 900, after: 800, query: 'kick', user: '42',
+  })
+  assert.match(text, /#900 \[12-25 09:30\] Admin \(@admin\): 删除消息 #42（Ann：secret） https:\/\/t\.me\/c\/1234567890\/42/)
+  assert.deepEqual(state.calls.find(([name]) => name === 'adminLog')?.[1], {
+    chatId: -1001234567890,
+    limit: 5,
+    beforeId: '900',
+    afterId: '800',
+    text: 'kick',
+    fromUser: '42',
+  })
+  const json = JSON.parse(await tools.get('telegram_chat')!.execute({
+    action: 'admin_log', chat: '-1001234567890', json: true,
+  })) as { events: Array<Record<string, unknown>>; hasMore: boolean }
+  assert.equal(json.hasMore, false)
+  assert.equal(json.events[0]?.type, 'msg_deleted')
+  assert.equal(json.events[0]?.text, 'secret')
+})
+
+test('admin_log rejects a malformed event cursor before calling the reader', async () => {
+  const { tools, state } = mount()
+  await assert.rejects(
+    () => tools.get('telegram_chat')!.execute({ action: 'admin_log', chat: '-1001234567890', before: 'abc' }),
+    /before 需要管理员日志事件 id/,
+  )
+  assert.equal(state.calls.some(([name]) => name === 'adminLog'), false)
 })
