@@ -17,7 +17,7 @@ DSH 界面里亲手填写或扫描。本技能只负责操作和查证，不索�
 - 需要 DSH 桌面端或 Web 端，并且 profile 已启用官方 IM 组合包 `@deepseek-ai/dsh-im-bundle`（桌面端与 Web 端
   发行版自带）。在 DSH 里用 `plugin_manager` 的 `list_bundles` 查；没有就先把它是启用的，否则 `im-telegram`
   行没有可挂靠的 `dsh-im`。
-- 该插件当前可用于 npm 的版本要求 **≥ 0.34.15**（兼容 DSH 0.4 的最新版；全部工具、`telegram-read` 与本安装技能齐全）。不要装 0.34.14 或更早的包。
+- 该插件当前可用于 npm 的版本要求 **≥ 0.34.16**（兼容 DSH 0.4.0-alpha.2；全部工具、`telegram-read` 与本安装技能齐全）。不要装 0.34.15 或更早的包。
 - 如果手上有 `plugin_manager` 工具（DSH 桌面端/Web 会话通常有），优先用它；否则用终端里的 `dsh plugin`
   命令。两条路都走 profile 的正常安装流程，不要手动改 profile 的 `node_modules`。
 
@@ -26,11 +26,11 @@ DSH 界面里亲手填写或扫描。本技能只负责操作和查证，不索�
 先在 `plugin_manager` 调 `action: "list_bundles"`（可加 `target` 过滤），确认 `dsh-im-telegram-userbot` 是否
 已经装过、装的是哪个 `version` 和 `source`：
 
-- 已装且版本 ≥ 0.34.15：跳到第 2 步，不重复安装。
+- 已装且版本 ≥ 0.34.16：跳到第 2 步，不重复安装。
 - 未装：调 `plugin_manager`：
 
   ```json
-  { "action": "install_bundle", "target": "dsh-im-telegram-userbot@0.34.15" }
+  { "action": "install_bundle", "target": "dsh-im-telegram-userbot@0.34.16" }
   ```
 
   若返回里出现 `pendingBuilds`，先向用户说明并征得同意，再带 `approvedBuilds` 重试；不要自作主张批准安装脚本。
@@ -40,7 +40,7 @@ DSH 界面里亲手填写或扫描。本技能只负责操作和查证，不索�
   桌面端通常是 `desktop`）：
 
   ```powershell
-  dsh plugin --profile <profile> add dsh-im-telegram-userbot@0.34.15
+  dsh plugin --profile <profile> add dsh-im-telegram-userbot@0.34.16
   ```
 
   成功的安装要修改该 profile 的依赖与 bundle 列表，随后**重启对应 profile** 才会加载新 bundle。
@@ -157,7 +157,7 @@ DSH 0.4 会按本 bundle 的位置解析它，profile 不需要额外安装 stor
 | bundle 装不上，报 `not-bundle` | 装的包没有 `dsh.bundle`，确认包名是 `dsh-im-telegram-userbot` |
 | 插件页没有 `im-telegram` 行 | bundle 没装进这个 profile，或没重启；查 `list_bundles` 的 `source`/`version` |
 | 行一直是 inactive | `im-telegram` 默认禁用，见第 2 步；也看行日志 `logs/telegram-*.log` |
-| `im-telegram-store` 被禁用、提示版本不兼容 | profile 里残留旧版手动加的 store/credentials 依赖；用 pnpm 从 profile 删掉它们并重启。新版 store 随插件包自带的 0.4.0-alpha.1 从插件自己的依赖树解析，无需 profile 声明 |
+| `im-telegram-store` 被禁用、提示版本不兼容 | 先确认插件版本已对齐当前 DSH（0.4.0-alpha.2 对应插件 ≥ 0.34.16，内置 store 0.4.0-alpha.2）；profile 里残留旧版手动加的 store/credentials 依赖也会冲突，用 pnpm 从 profile 删掉它们并重启。新版 store 随插件包从自己的依赖树解析，无需 profile 声明 |
 | 工具可用但收不到群消息 | `sources` 是空的或没包含那个 chat；用设置页加准入规则 |
 | 适配器在线、群里 @ 后消息已入库但不回复 | DSH/IM 日志出现 `IM delivery ... remains pending` 且 `agent-preset/invalid` 报 `workflow-ptc (@deepseek-ai/dsh-workflow-ptc): never started`：`dispatch.agentPreset`（如 `chat-reply`）的自定义 preset 仍引用 DSH 0.3 起移除的 `@deepseek-ai/dsh-workflow-ptc` / `@deepseek-ai/dsh-tool-workflow` 等行。按 DSH 官方升级指引 `docs/upgrade-guide/v0.3.0-rc.3/workflow-ralph-removal` 从该 preset 删除这些行，并删除仅供它们使用的 `workflowEngine` 隔离/注入，以及 `toolOrder` 里的 `workflow`、`ralph`；改用本包 `≥0.34.4` 的 `presets/chat-reply.patch.yml` 模板。改完 loader 会热加载，已入库的待处理消息会自动重试，无需重新扫码或重装插件。 |
 | 工具报未登录 | 完成第 4 步扫码；多账号时用卡片「切换到 <id>」并在重启后生效 |
