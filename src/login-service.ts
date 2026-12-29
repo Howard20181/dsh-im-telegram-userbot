@@ -13,9 +13,14 @@
  */
 
 import { BaseTelegramClient, TelegramClient } from '@mtcute/core/client.js'
-import type { MemoryTelegramStore, TelegramStorage } from '@deepseek-ai/cordis-plugin-im-adapter-telegram'
+import {
+  MemoryTelegramStore,
+  NodeCrypto,
+  TelegramStorage,
+  createNodePlatform,
+  tcpTransport,
+} from '@deepseek-ai/cordis-plugin-im-adapter-telegram'
 
-import { loadOfficialAdapter } from './adapter-runtime.ts'
 import { resolveApiCredentials, type CredentialConfig, type ServiceContext } from './credentials.ts'
 import { GRANT_PREFIX, PENDING_ACCOUNT, STORAGE_LIMITS, telegramStore, userAccountId, type TelegramGrant } from './grant.ts'
 import type { LeveledLogger } from './log.ts'
@@ -175,9 +180,8 @@ export class LoginService {
 
     // A login attempt's grant and tables are scratch state until Telegram confirms the account.
     // The official store persists the grant only after that, under the account's own key.
-    const adapter = await loadOfficialAdapter()
-    const store = new adapter.MemoryTelegramStore()
-    const storage = new adapter.TelegramStorage(store, PENDING_ACCOUNT, STORAGE_LIMITS)
+    const store = new MemoryTelegramStore()
+    const storage = new TelegramStorage(store, PENDING_ACCOUNT, STORAGE_LIMITS)
     await storage.load()
 
     const client = new TelegramClient({
@@ -185,9 +189,9 @@ export class LoginService {
         apiId,
         apiHash,
         storage,
-        crypto: new adapter.NodeCrypto(),
-        transport: adapter.tcpTransport,
-        platform: adapter.createNodePlatform(this.logger),
+        crypto: new NodeCrypto(),
+        transport: tcpTransport,
+        platform: createNodePlatform(this.logger),
         testMode: false,
         updates: { catchUp: false },
       }),

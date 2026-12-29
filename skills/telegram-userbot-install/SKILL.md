@@ -17,7 +17,7 @@ DSH 界面里亲手填写或扫描。本技能只负责操作和查证，不索�
 - 需要 DSH 桌面端或 Web 端，并且 profile 已启用官方 IM 组合包 `@deepseek-ai/dsh-im-bundle`（桌面端与 Web 端
   发行版自带）。在 DSH 里用 `plugin_manager` 的 `list_bundles` 查；没有就先把它是启用的，否则 `im-telegram`
   行没有可挂靠的 `dsh-im`。
-- 该插件当前可用于 npm 的版本要求 **≥ 0.34.18**（不再单独依赖官方 store 行，适配器优先跟随 DSH 运行时；全部工具、`telegram-read` 与本安装技能齐全）。不要装 0.34.17 或更早的包。
+- 该插件当前可用于 npm 的版本要求 **≥ 0.34.17**（兼容 DSH 0.4.0-rc.1；全部工具、`telegram-read` 与本安装技能齐全）。不要装 0.34.16 或更早的包。
 - 如果手上有 `plugin_manager` 工具（DSH 桌面端/Web 会话通常有），优先用它；否则用终端里的 `dsh plugin`
   命令。两条路都走 profile 的正常安装流程，不要手动改 profile 的 `node_modules`。
 
@@ -26,11 +26,11 @@ DSH 界面里亲手填写或扫描。本技能只负责操作和查证，不索�
 先在 `plugin_manager` 调 `action: "list_bundles"`（可加 `target` 过滤），确认 `dsh-im-telegram-userbot` 是否
 已经装过、装的是哪个 `version` 和 `source`：
 
-- 已装且版本 ≥ 0.34.18：跳到第 2 步，不重复安装。
+- 已装且版本 ≥ 0.34.17：跳到第 2 步，不重复安装。
 - 未装：调 `plugin_manager`：
 
   ```json
-  { "action": "install_bundle", "target": "dsh-im-telegram-userbot@0.34.18" }
+  { "action": "install_bundle", "target": "dsh-im-telegram-userbot@0.34.17" }
   ```
 
   若返回里出现 `pendingBuilds`，先向用户说明并征得同意，再带 `approvedBuilds` 重试；不要自作主张批准安装脚本。
@@ -40,7 +40,7 @@ DSH 界面里亲手填写或扫描。本技能只负责操作和查证，不索�
   桌面端通常是 `desktop`）：
 
   ```powershell
-  dsh plugin --profile <profile> add dsh-im-telegram-userbot@0.34.18
+  dsh plugin --profile <profile> add dsh-im-telegram-userbot@0.34.17
   ```
 
   成功的安装要修改该 profile 的依赖与 bundle 列表，随后**重启对应 profile** 才会加载新 bundle。
@@ -49,12 +49,14 @@ DSH 界面里亲手填写或扫描。本技能只负责操作和查证，不索�
   `dsh plugin --profile <profile> add .\dsh-im-telegram-userbot-<version>.tgz`。不要把目录直接 `add` 成链接
   （会因 peer 依赖无法解析而失败）。
 
-装好后，本包的 `cordis.patch.yml` 只向 profile 插入一行 `im-telegram`（**默认 `disabled: true`**，必须启用）。
-授权与游标存储由该行内置提供，profile 不需要额外安装 store、credentials、storage 或改依赖版本。
+装好后，本包的 `cordis.patch.yml` 会向 profile 插入两行：`im-telegram-store`（授权和游标存储）与
+`im-telegram`（**默认 `disabled: true`**，必须启用）。store 行指向的包是本插件自己的运行时依赖，
+DSH 0.4 会按本 bundle 的位置解析它，profile 不需要额外安装 store、credentials、storage 或改依赖版本。
 
 ## 2. 启用 im-telegram 行
 
-用 `plugin_manager` 的 `list_plugins` 找到条目 id `include:im-telegram`，然后：
+用 `plugin_manager` 的 `list_plugins` 找到条目 id `include:im-telegram`（以及 `include:im-telegram-store`，
+它应随行一起启用），然后：
 
 ```json
 { "action": "set_plugin", "target": "include:im-telegram", "enabled": true }
@@ -81,7 +83,7 @@ DSH 界面里亲手填写或扫描。本技能只负责操作和查证，不索�
 插件页 → 本 bundle 页的 Telegram 卡片（`im-telegram` 行附近）→ 点「开始扫码」，面板在
 `/telegram-userbot/login`。请用户在手机 Telegram 的「设置 → 设备 → 扫描二维码」里扫面板上的码。
 
-登录成功后由本行内置的 `telegram-store` 服务写入一条 grant 记录 `im-telegram-store/user-<数字id>`（在 DSH
+登录成功后由官方 `im-telegram-store` 服务写入一条 grant 记录 `im-telegram-store/user-<数字id>`（在 DSH
 凭据存储里）；同一处还可能保存 `TG_ACTIVE_ACCOUNT=<数字id>` 作为当前账号。点卡片上的「检查」，应显示
 「已连接 <名字>」与 `@username`。
 **填过 api 凭据或第一次登录后，重启这个 profile**，让适配器用新凭据和授权重新开始。
@@ -115,12 +117,12 @@ DSH 界面里亲手填写或扫描。本技能只负责操作和查证，不索�
         store: addressed
 ```
 
-授权与游标存储由 `im-telegram` 行自己提供，不再需要单独的 `im-telegram-store` 行。`isolate: { http: im }`
+`im-telegram-store` 行由 bundle 的 patch 自动插入，不需要手写；它解析自本插件自己的依赖。`isolate: { http: im }`
 要和 `im-bundle` 其他行一致；设置页保存会走 `configEditor` 热生效，手改文件则要重启 profile。
 
 ## 6. 验证
 
-1. `plugin_manager` 的 `list_plugins`：`im-telegram` 条目是活跃状态（不是 inactive）；
+1. `plugin_manager` 的 `list_plugins`：`im-telegram-store` 与 `im-telegram` 的条目都是活跃状态（不是 inactive）；
    行日志应出现 `已挂载官方适配器`、`telegram-store 已就绪` 与 `已提供准入规则`。
 2. 调用一次只读工具：
 
@@ -131,7 +133,7 @@ DSH 界面里亲手填写或扫描。本技能只负责操作和查证，不索�
    - 返回会话行（id/kind/标题/未读数/t.me 标识）→ 装好且已授权。
    - 报「还没有登录 Telegram 账号：先在插件页本行完成扫码登录」→ 回第 4 步。
    - 报「缺少 api_id / api_hash…」→ 回第 3 步。
-   - 报「当前 profile 没有提供官方 telegram-store 服务」→ 检查 `im-telegram` 行是否激活，以及 profile 是否有 `storageDomain` 服务（DSH 基础服务通常已提供）。
+   - 报「当前 profile 没有提供官方 telegram-store 服务」→ profile 缺凭据服务，或 `im-telegram-store` 行没有激活/加载，先看该行日志与 `list_plugins`。
    - 工具根本不出现在工具列表 → 检查 `include:im-telegram` 是否活跃、是否已重启 profile。
 3. 随包技能应出现在技能目录：`telegram-read`（读消息与代回的工作流）和本技能。用 `skill` 工具加载
    `telegram-read`，来源应是 provider `runtime`；若没有，重启 profile 再看。无需任何手工复制
@@ -155,7 +157,7 @@ DSH 界面里亲手填写或扫描。本技能只负责操作和查证，不索�
 | bundle 装不上，报 `not-bundle` | 装的包没有 `dsh.bundle`，确认包名是 `dsh-im-telegram-userbot` |
 | 插件页没有 `im-telegram` 行 | bundle 没装进这个 profile，或没重启；查 `list_bundles` 的 `source`/`version` |
 | 行一直是 inactive | `im-telegram` 默认禁用，见第 2 步；也看行日志 `logs/telegram-*.log` |
-| 旧的 `im-telegram-store` 行被禁用、提示版本不兼容 | 0.34.18 起 store 服务内置于 `im-telegram` 行，不再插入或依赖官方 store 行；删掉 profile 里残留的旧 store 行/手加 store 依赖并重启即可 |
+| `im-telegram-store` 被禁用、提示版本不兼容 | 先确认插件版本已对齐当前 DSH（0.4.0-rc.1 对应插件 ≥ 0.34.17，内置 store 0.4.0-rc.1）；profile 里残留旧版手动加的 store/credentials 依赖也会冲突，用 pnpm 从 profile 删掉它们并重启。新版 store 随插件包从自己的依赖树解析，无需 profile 声明 |
 | 工具可用但收不到群消息 | `sources` 是空的或没包含那个 chat；用设置页加准入规则 |
 | 适配器在线、群里 @ 后消息已入库但不回复 | DSH/IM 日志出现 `IM delivery ... remains pending` 且 `agent-preset/invalid` 报 `workflow-ptc (@deepseek-ai/dsh-workflow-ptc): never started`：`dispatch.agentPreset`（如 `chat-reply`）的自定义 preset 仍引用 DSH 0.3 起移除的 `@deepseek-ai/dsh-workflow-ptc` / `@deepseek-ai/dsh-tool-workflow` 等行。按 DSH 官方升级指引 `docs/upgrade-guide/v0.3.0-rc.3/workflow-ralph-removal` 从该 preset 删除这些行，并删除仅供它们使用的 `workflowEngine` 隔离/注入，以及 `toolOrder` 里的 `workflow`、`ralph`；改用本包 `≥0.34.4` 的 `presets/chat-reply.patch.yml` 模板。改完 loader 会热加载，已入库的待处理消息会自动重试，无需重新扫码或重装插件。 |
 | 工具报未登录 | 完成第 4 步扫码；多账号时用卡片「切换到 <id>」并在重启后生效 |

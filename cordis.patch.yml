@@ -1,9 +1,13 @@
-# The row provides the official adapter's `telegram-store` service itself (the same credential
-# records and `im_telegram` domain layout), so no separate version-pinned store row is needed.
+# The Official Telegram adapter keeps the account's grant (its authorization keys) in the
+# credential store and its update cursors and peer cache in the `im_telegram` storage domain.
+# DSH resolves a row a bundle inserts as an import of that bundle, so the store row resolves from
+# this package's own dependencies and a profile needs no manual `im-telegram-store` entry.
 # `isolate: { http: im }` puts the row in the IM bundle's `http` scope: the adapter fetches
 # `satori:` media through that service, and a second `http` instance would not be the one the IM
 # host waits on.
 - insert:
+    - id: im-telegram-store
+      name: '@deepseek-ai/dsh-im-telegram-store'
     - id: im-telegram
       name: 'dsh-im-telegram-userbot'
       disabled: true

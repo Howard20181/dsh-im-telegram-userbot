@@ -14,10 +14,9 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { TelegramConfig } from '@deepseek-ai/cordis-plugin-im-adapter-telegram'
+import OfficialBot, { type TelegramConfig } from '@deepseek-ai/cordis-plugin-im-adapter-telegram'
 
 import { registerAccount } from './account.ts'
-import { loadOfficialAdapter } from './adapter-runtime.ts'
 import type { RowConfig } from './config.ts'
 import { resolveApiCredentials, type ResolvedApiCredentials } from './credentials.ts'
 import { telegramStore, userAccountId, type TelegramStore } from './grant.ts'
@@ -30,15 +29,14 @@ import { registerTelegramTools } from './tools.ts'
 import { registerTelegramActionTools } from './telegram-tools.ts'
 import { registerBundledSkills } from './skill.ts'
 import { sessionStringFromGrant } from './session-string.ts'
-import { createStore, telegramDomain, type TelegramDomain } from './telegram-store.ts'
 
 export { Config } from './config.ts'
 
 /** Plugin name; a fiber of this row is named after it in the profile log. */
 export const name = 'im-telegram-userbot'
 
-/** The credential store decides the account; storageDomain holds the adapter's rebuildable state. */
-export const inject = ['credentials', 'storageDomain']
+/** The credential store decides the account, and it is the only service `apply` requires. */
+export const inject = ['credentials']
 
 // The IM host is experimental and this package ships without depending on it, so the one call the
 // row makes is restated here instead of imported.
@@ -131,19 +129,6 @@ export async function apply(ctx: Context, config: RowConfig): Promise<void> {
   const resolved = resolveRow(config)
   // One file the operator can tail: a protocol failure has no other trace in a profile.
   const logger = new FileLogger(resolved.logFile, ctx.logger, resolved.logEnabled !== false)
-  // Provide the official adapter's `telegram-store` service inside this row. Keeping the record
-  // and domain layout in this package avoids a separate store row whose peer versions must track
-  // every DSH release.
-  const storageDomain = ctx.get('storageDomain') as { open(spec: typeof telegramDomain): Promise<TelegramDomain> } | undefined
-  if (storageDomain === undefined) {
-    logger.warn('[telegram] 当前 profile 没有 storageDomain 服务，无法提供 telegram-store')
-    return
-  }
-  const domain = await storageDomain.open(telegramDomain)
-  ctx.effect(function* () {
-    yield ctx.effect(() => () => domain.close())
-    yield ctx.provide('telegram-store', createStore(ctx, domain))
-  }, 'im-telegram-store')
   // The row's configuration page scans the QR code this login produces.
   const login = new LoginService(resolved, logger, ctx)
   // The page server mounts on its own schedule, so the routes wait for it instead of asking once:
@@ -194,8 +179,8 @@ export async function apply(ctx: Context, config: RowConfig): Promise<void> {
     logger.warn('[telegram] 凭据里没有确定的 Telegram 账号，未挂载适配器：先在插件页本行扫码登录')
     return
   }
-  // Grants and state are provided by this row's embedded store service. The adapter mounts once
-  // that service exists, and the store is its only source of grants.
+  // Grants and state live in the official store row this bundle's patch inserts. The adapter
+  // mounts once that service exists, and the store is its only source of grants.
   ctx.inject(['telegram-store'], scope => {
     const store = telegramStore(scope)
     if (store === undefined) return
@@ -246,8 +231,7 @@ async function mountOfficialBot(
   } as TelegramConfig
   // Not awaited: the adapter also waits for `satori` and `http`, and its fiber reports its own
   // failures. `telegram-store` is already present on this context.
-  const adapter = await loadOfficialAdapter()
-  ctx.plugin(adapter.default, mounted)
+  ctx.plugin(OfficialBot, mounted)
   logger.info(`[telegram] 已挂载官方适配器：账号 ${accountId}`)
   provideSources(ctx, config, accountId, logger)
 }

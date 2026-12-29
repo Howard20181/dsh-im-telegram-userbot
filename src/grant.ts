@@ -9,12 +9,12 @@
  * @module dsh-im-telegram-userbot/grant
  */
 
-import type { TelegramGrant, TelegramStore } from './telegram-store.ts'
+import type { TelegramGrant, TelegramStore } from '@deepseek-ai/dsh-im-telegram-store'
 import { parseBasicDcOption } from '@mtcute/core/utils.js'
 
 import type { ServiceContext } from './credentials.ts'
 
-export type { TelegramGrant, TelegramStore } from './telegram-store.ts'
+export type { TelegramGrant, TelegramStore } from '@deepseek-ai/dsh-im-telegram-store'
 
 /** Credential record scope the official store writes; also its plugin name. */
 export const GRANT_SCOPE = 'im-telegram-store'
