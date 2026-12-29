@@ -103,11 +103,12 @@ dsh plugin --profile <profile> add .\dsh-im-telegram-userbot-<version>.tgz
 「链接依赖无法从目标 node_modules 解析 peer 依赖」；tarball 安装后 peer 依赖由 profile 的安装树解析，
 `@deepseek-ai/cordis` 与 IM 内核保持**同一份实例**。
 
-本仓的 `node_modules` 提供构建/单测的 devDependencies，也提供插件运行时自己的 `dependencies`（包括
-Telegram store）；正常发布包里这些由包管理器按 `dependencies` 安装，不需要 profile 再手工声明。
+本仓的 `node_modules` 提供构建/单测的 devDependencies，也提供插件运行时自己的 `dependencies`（兼容
+回退的官方 Telegram 适配器与 `zod`）；正常发布包里这些由包管理器按 `dependencies` 安装，不需要
+profile 再手工声明。
 
-包内 `cordis.patch.yml` 插入两个条目：`im-telegram-store`（授权与游标存储，从本包自己的
-`dependencies` 解析）与**默认禁用**的 `im-telegram`。账号属于运维配置，请在 profile 自己的
+包内 `cordis.patch.yml` 只插入一个**默认禁用**的 `im-telegram` 条目；它自己提供 `telegram-store`
+服务与适配器所需的授权、游标和 peer 缓存，不再需要单独的 store 行。账号属于运维配置，请在 profile 自己的
 `cordis.patch.yml` 里启用并填写：
 
 ```yaml
@@ -137,19 +138,19 @@ Telegram store）；正常发布包里这些由包管理器按 `dependencies` �
 
 | 写到哪 | 内容 | 谁用 |
 |---|---|---|
-| 凭据记录 `im-telegram-store/user-<id>` | 官方适配器的 grant（各数据中心授权密钥 + `dc_main` / `current_user`） | 官方 `im-telegram-store` 服务（写入、校验与读回）；官方适配器与本包的会话串转换 |
+| 凭据记录 `im-telegram-store/user-<id>` | 官方适配器的 grant（各数据中心授权密钥 + `dc_main` / `current_user`） | 本行内置的 `telegram-store` 服务（与官方 store 相同的记录格式、校验与读回）；官方适配器与本包的会话串转换 |
 
 登录完成后回插件页卡片点「检查」：卡片会拿这份 grant 开一个一次性客户端 `getMe()`，
 成功的显示「已连接 <名字>」与 `@username`，失败的把原因写在卡片上。
 扫码面板跑在 DSH 自己的 webServer 上（`/telegram-userbot/login`），所以不需要任何单独端口，
 也不需要另开页面。
 
-grant 的持久化完全交给官方 `@deepseek-ai/dsh-im-telegram-store`：扫码中的临时授权保存在官方
-适配器导出的 `MemoryTelegramStore` 中，Telegram 确认账号后才调用官方 `telegram-store` 服务的
-`writeGrant` 落盘；适配器、账号检查和工具查询都通过同一个官方服务 `readGrant` 读取，
-一次性客户端也使用内存 store 保存临时表，不会覆盖正式适配器的游标和 peer 缓存。本插件只保留
-官方 store 未提供的部分：扫码登录流程、账号目录枚举（按官方记录前缀读凭据键列表）和 mtcute
-session string 的离线转换。
+grant 的持久化由本行内置的 `telegram-store` 服务完成：它使用 DSH 的 `credentials` 与
+`storageDomain` 服务，记录格式和 `im_telegram` 域布局与官方 `@deepseek-ai/dsh-im-telegram-store`
+兼容。扫码中的临时授权保存在官方适配器导出的 `MemoryTelegramStore` 中，Telegram 确认账号后才调用
+`writeGrant` 落盘；适配器、账号检查和工具查询都通过同一个 `telegram-store` 服务 `readGrant` 读取，
+一次性客户端也使用内存 store 保存临时表，不会覆盖正式适配器的游标和 peer 缓存。本插件还负责扫码
+登录流程、账号目录枚举（按记录前缀读凭据键列表）和 mtcute session string 的离线转换。
 
 ### API 凭据
 
@@ -555,27 +556,21 @@ node scripts\smoke-adapter.mjs --keep         # 真机冒烟（保留发出的�
 
 发布前仍用打包路径验证：`pnpm pack` 后按 `.tgz` 装一遍，确认发布包的 `files` 集合完整。
 
-**`im-telegram-store` 随本包安装，不写进 profile 的依赖。** 本包把
-`@deepseek-ai/dsh-im-telegram-store@0.4.0-rc.1` 声明为自己的运行时 `dependency`，并在
-`cordis.patch.yml` 里插入 `im-telegram-store` 行。DSH 0.4 加载 bundle 补丁插入的行时，会按该 bundle
-的 `package.json` 所在位置解析（`routeBundlePlugin`），所以这一行以及它的 peer 都从本包自己的 pnpm
-依赖树解析，不落到 profile 上；`telegram-store` 服务由该行提供，官方 Telegram 适配器等待的正是它。
-因此 profile 不需要手装 store、credentials、storage 或对齐 Cordis 版本，只要用 `plugin_manager
-install_bundle`（或等价的 bundle 安装）装这一个插件包即可。这与官方 `@deepseek-ai/dsh-im-bundle` 的
-组织方式一致：运行时插件都放在 bundle 自己的 `dependencies`，由 bundle 的 patch 插入对应行。DSH
-官方指引也要求不要手写 profile 的 `package.json`/`cordis.patch.yml`，也不要直接在 profile 目录运行 pnpm。
+**不再单独插入/依赖 `im-telegram-store` 行，也不再钉死 DSH 版本。** 本包内置了与官方
+`@deepseek-ai/dsh-im-telegram-store` 相同记录格式和 `im_telegram` 域布局的 `telegram-store` 服务
+（`src/telegram-store.ts`），它直接使用 DSH 基础服务 `credentials` 与 `storageDomain`。因此不需要
+`@deepseek-ai/dsh-im-telegram-store` 作为运行时依赖，也不会因为它的 `dsh-credentials` /
+`dsh-storage-domain` 精确 peer 版本随 DSH 升级而被兼容性预检禁用。
 
-运行时也不再自己实现凭据存储：grant 的写入、读回和 schema 校验都由官方 `telegram-store` 服务完成，
-本插件只通过它取 grant，并只在展示与账号目录处使用官方记录键格式。官方 store 没有公开账号枚举接口，
-所以账号目录仍读取凭据服务的记录键列表。
+官方 Telegram 适配器优先加载**当前 DSH 运行时自带的版本**（从 Host 入口解析，DSH 桌面/源码运行时
+自带与该版本匹配的 `cordis-plugin-im-adapter-telegram`）；仅当运行时没有可解析的副本（例如单独跑
+`scripts/tg.mjs` 或在未携带该包的安装里）才回退到本包 `dependencies` 中声明的兼容范围版本。这样
+DSH 更新后 Host 会跟随运行时版本，不再需要为每次 DSH 升级修改 store 版本并重发插件。
 
-本包的 `engines.dsh` 设为 `*`，**不限制 DSH 版本**。内置 store 目前的对齐基准是 DSH 0.4.0-rc.1
-（store 0.4.0-rc.1、Cordis 4.3.0、Telegram adapter 4.1.0）；DSH 若再升级这些
-`@deepseek-ai` 包，需要同步更新本包 `dependencies` 里的 store 版本并发布新版，否则旧 store 的
-`dsh-credentials` / `dsh-storage-domain` peer 会被 DSH 的兼容性预检判定不匹配并禁用该行。此前按旧
-README 手动写进 profile 的
+DSH 官方指引要求不要手写 profile 的 `package.json`/`cordis.patch.yml`，也不要直接在 profile 目录
+运行 pnpm。此前按旧 README 手动写进 profile 的
 `@deepseek-ai/dsh-im-telegram-store` / `dsh-credentials` / `dsh-storage-domain` / `dsh-storage`
-可以直接从 profile 删掉（用 pnpm 或 profile 管理器），本插件不再依赖它们。
+依赖以及旧的 `im-telegram-store` 行可以直接删掉，本插件不再需要它们。
 
 排查时直接读插件管理器的操作记录，它记着每次启用时解析到的版本：
 

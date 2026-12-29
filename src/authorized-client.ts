@@ -9,14 +9,8 @@
  */
 
 import { BaseTelegramClient, TelegramClient } from '@mtcute/core/client.js'
-import {
-  MemoryTelegramStore,
-  NodeCrypto,
-  TelegramStorage,
-  createNodePlatform,
-  tcpTransport,
-} from '@deepseek-ai/cordis-plugin-im-adapter-telegram'
 
+import { loadOfficialAdapter } from './adapter-runtime.ts'
 import { resolveApiCredentials, type CredentialConfig, type ServiceContext } from './credentials.ts'
 import { STORAGE_LIMITS, authKeyOf, homeDcOf, telegramStore, userAccountId } from './grant.ts'
 import type { LeveledLogger } from './log.ts'
@@ -73,9 +67,10 @@ export async function withAuthorizedClient<T>(
   }
   // The one-off client must not write its scratch tables over the adapter's durable cursors and
   // peer cache, so its storage is the adapter's memory store seeded with the official grant.
-  const memory = new MemoryTelegramStore()
+  const adapter = await loadOfficialAdapter()
+  const memory = new adapter.MemoryTelegramStore()
   await memory.writeGrant(id, grant)
-  const storage = new TelegramStorage(memory, id, STORAGE_LIMITS)
+  const storage = new adapter.TelegramStorage(memory, id, STORAGE_LIMITS)
   // Without this the storage reports itself unauthorized and the client would ask for a login.
   await storage.load()
   const client = new TelegramClient({
@@ -83,9 +78,9 @@ export async function withAuthorizedClient<T>(
       apiId: api.apiId,
       apiHash: api.apiHash,
       storage,
-      crypto: new NodeCrypto(),
-      transport: tcpTransport,
-      platform: createNodePlatform(logger),
+      crypto: new adapter.NodeCrypto(),
+      transport: adapter.tcpTransport,
+      platform: adapter.createNodePlatform(logger),
       testMode: false,
       updates: { catchUp: false },
     }),
