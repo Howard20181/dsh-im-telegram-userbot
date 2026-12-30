@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { TelegramConfig } from '@deepseek-ai/cordis-plugin-im-adapter-telegram'
+import OfficialBot, { type TelegramConfig } from '@deepseek-ai/cordis-plugin-im-adapter-telegram'
 
 import { registerAccount } from './account.ts'
 import type { RowConfig } from './config.ts'
@@ -23,7 +23,6 @@ import { telegramStore, userAccountId, type TelegramStore } from './grant.ts'
 import { FileLogger } from './log.ts'
 import { LoginService } from './login-service.ts'
 import { registerLoginRoutes } from './login-route.ts'
-import { loadOfficialAdapter, loadOfficialStore } from './runtime-official.ts'
 import { selectAccount } from './selection.ts'
 import { registerSettingsRoutes, SETTINGS_OPTIONS_PATH, SETTINGS_SEARCH_PATH, SETTINGS_STATE_PATH, type SettingsContext } from './settings-route.ts'
 import { registerTelegramTools } from './tools.ts'
@@ -130,22 +129,6 @@ export async function apply(ctx: Context, config: RowConfig): Promise<void> {
   const resolved = resolveRow(config)
   // One file the operator can tail: a protocol failure has no other trace in a profile.
   const logger = new FileLogger(resolved.logFile, ctx.logger, resolved.logEnabled !== false)
-  // Mount the official store as a child of this row unless another provider is already present.
-  // Loading the official module at runtime keeps one implementation and one source of record
-  // shapes; the plugin does not insert a separately version-pinned store row.
-  if (telegramStore(ctx) === undefined) {
-    try {
-      const officialStore = await loadOfficialStore()
-      ctx.plugin({
-        name: officialStore.name,
-        inject: officialStore.inject,
-        Config: officialStore.Config,
-        apply: officialStore.apply,
-      }, {})
-    } catch (error) {
-      logger.warn(`[telegram] 加载官方 telegram-store 失败：${messageOf(error)}`)
-    }
-  }
   // The row's configuration page scans the QR code this login produces.
   const login = new LoginService(resolved, logger, ctx)
   // The page server mounts on its own schedule, so the routes wait for it instead of asking once:
@@ -196,8 +179,8 @@ export async function apply(ctx: Context, config: RowConfig): Promise<void> {
     logger.warn('[telegram] 凭据里没有确定的 Telegram 账号，未挂载适配器：先在插件页本行扫码登录')
     return
   }
-  // Grants and state come from the official store mounted by this row (or an equivalent provider
-  // already present in the profile). The adapter mounts once that service exists.
+  // Grants and state live in the official store row this bundle's patch inserts. The adapter
+  // mounts once that service exists, and the store is its only source of grants.
   ctx.inject(['telegram-store'], scope => {
     const store = telegramStore(scope)
     if (store === undefined) return
@@ -248,8 +231,7 @@ async function mountOfficialBot(
   } as TelegramConfig
   // Not awaited: the adapter also waits for `satori` and `http`, and its fiber reports its own
   // failures. `telegram-store` is already present on this context.
-  const adapter = await loadOfficialAdapter()
-  ctx.plugin(adapter.default, mounted)
+  ctx.plugin(OfficialBot, mounted)
   logger.info(`[telegram] 已挂载官方适配器：账号 ${accountId}`)
   provideSources(ctx, config, accountId, logger)
 }

@@ -21,14 +21,19 @@ import { join } from 'node:path'
 import { Document, Long, Message, PeersIndex } from '@mtcute/core'
 import type { tl, UploadedFile } from '@mtcute/core'
 import { BaseTelegramClient, TelegramClient } from '@mtcute/core/client.js'
-import type { MemoryTelegramStore, TelegramStorage } from '@deepseek-ai/cordis-plugin-im-adapter-telegram'
+import {
+  MemoryTelegramStore,
+  NodeCrypto,
+  TelegramStorage,
+  createNodePlatform,
+  tcpTransport,
+} from '@deepseek-ai/cordis-plugin-im-adapter-telegram'
 
 import type { DescribedEntity, DescribedMedia, DescribedMessage, DescribedSender } from '../lib/described.js'
 import { parseCredentialRefs, resolveApiCredentialsForScript } from '../lib/credentials.js'
 import { GRANT_PREFIX, STORAGE_LIMITS, userAccountId } from '../lib/grant.js'
 import { ACTIVE_ACCOUNT_REF } from '../lib/selection.js'
 import { assertAttachmentFits, MAX_ATTACHMENT_BYTES, PROBE_DOWNLOAD_LIMIT_BYTES } from '../lib/telegram-format.js'
-import { loadOfficialAdapter } from '../lib/runtime-official.js'
 
 /** Messages one history request may ask the platform for. */
 const PAGE_LIMIT = 100
@@ -413,8 +418,7 @@ export function resolveAccount(): { id: string, userId: number, grant: any } {
  * @returns the store the adapter's storage reads.
  */
 export async function createScriptStore(account: { id: string, grant: any }): Promise<MemoryTelegramStore> {
-  const adapter = await loadOfficialAdapter()
-  const store = new adapter.MemoryTelegramStore()
+  const store = new MemoryTelegramStore()
   await store.writeGrant(account.id, account.grant)
   return store
 }
@@ -1902,8 +1906,7 @@ export async function connectTelegram(): Promise<TelegramReader> {
     throw new Error('缺少 api_id / api_hash：在插件页的 Telegram 卡片填一次（凭据 TG_API_ID / TG_API_HASH），或设置 DSH_TG_API_ID / DSH_TG_API_HASH')
   }
   const account = resolveAccount()
-  const adapter = await loadOfficialAdapter()
-  const storage = new adapter.TelegramStorage(await createScriptStore(account), account.id, STORAGE_LIMITS)
+  const storage = new TelegramStorage(await createScriptStore(account), account.id, STORAGE_LIMITS)
   // Without this the storage reports itself unauthorized and the client would ask for a login.
   await storage.load()
   const client = new TelegramClient({
@@ -1911,9 +1914,9 @@ export async function connectTelegram(): Promise<TelegramReader> {
       apiId: credentials.apiId,
       apiHash: credentials.apiHash,
       storage,
-      crypto: new adapter.NodeCrypto(),
-      transport: adapter.tcpTransport,
-      platform: adapter.createNodePlatform(logSink),
+      crypto: new NodeCrypto(),
+      transport: tcpTransport,
+      platform: createNodePlatform(logSink),
       testMode: false,
       updates: { catchUp: false },
     }),
