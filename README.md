@@ -556,7 +556,8 @@ node scripts\smoke-adapter.mjs --keep         # 真机冒烟（保留发出的�
 发布前仍用打包路径验证：`pnpm pack` 后按 `.tgz` 装一遍，确认发布包的 `files` 集合完整。
 
 **`im-telegram-store` 随本包安装，不写进 profile 的依赖。** 本包把
-`@deepseek-ai/dsh-im-telegram-store@0.4.0-rc.1` 声明为自己的运行时 `dependency`，并在
+`@deepseek-ai/dsh-im-telegram-store@0.4.1-alpha.1` 与
+`@deepseek-ai/cordis-plugin-im-adapter-telegram@4.1.1-alpha.1` 精确声明为自己的运行时 `dependencies`，并在
 `cordis.patch.yml` 里插入 `im-telegram-store` 行。DSH 0.4 加载 bundle 补丁插入的行时，会按该 bundle
 的 `package.json` 所在位置解析（`routeBundlePlugin`），所以这一行以及它的 peer 都从本包自己的 pnpm
 依赖树解析，不落到 profile 上；`telegram-store` 服务由该行提供，官方 Telegram 适配器等待的正是它。
@@ -569,11 +570,12 @@ install_bundle`（或等价的 bundle 安装）装这一个插件包即可。这
 本插件只通过它取 grant，并只在展示与账号目录处使用官方记录键格式。官方 store 没有公开账号枚举接口，
 所以账号目录仍读取凭据服务的记录键列表。
 
-本包的 `engines.dsh` 设为 `*`，**不限制 DSH 版本**。内置 store 目前的对齐基准是 DSH 0.4.0-rc.1
-（store 0.4.0-rc.1、Cordis 4.3.0、Telegram adapter 4.1.0）；DSH 若再升级这些
-`@deepseek-ai` 包，需要同步更新本包 `dependencies` 里的 store 版本并发布新版，否则旧 store 的
-`dsh-credentials` / `dsh-storage-domain` peer 会被 DSH 的兼容性预检判定不匹配并禁用该行。此前按旧
-README 手动写进 profile 的
+本包通过 `engines.dsh` **明确只支持 DSH `0.4.1-alpha.1`**。官方 store `0.4.1-alpha.1` 的
+`dsh-credentials` / `dsh-storage-domain` peer 精确要求同一版本，因此本包同时锁定 store
+`0.4.1-alpha.1`、Telegram adapter `4.1.1-alpha.1` 以及对应 Cordis 依赖线（Cordis `4.3.1-alpha.1`、
+schemastery `3.21.1-alpha.1`）。DSH 升级到其它版本时，插件管理器会在兼容性预检阶段直接提示本插件
+不支持当前 DSH，而不是让 store 行悄悄被禁用；待确认兼容后再同步更新这些依赖与 `engines.dsh` 并发布新版。
+此前按旧 README 手动写进 profile 的
 `@deepseek-ai/dsh-im-telegram-store` / `dsh-credentials` / `dsh-storage-domain` / `dsh-storage`
 可以直接从 profile 删掉（用 pnpm 或 profile 管理器），本插件不再依赖它们。
 
