@@ -1,8 +1,14 @@
 # 「聊天回复」模式：读群与私聊、按本人语气代回。
 #
-# 组合沿用 shipped 的 standard preset，只做两处改动：
-# 1. 去掉 plan mode —— 聊天场景要能直接执行工具并发送；
-# 2. persona 换成聊天场景的策略（先读、判断大小事、模仿语气、克制发送）。
+# 组合按 DSH 的 chat 模式（对话用途，默认只给对话与检索能力）裁剪，再补上 IM 代回真正要用的
+# 能力；它不是 standard（传统模式）的拷贝：
+# 1. 不要 plan mode —— 聊天场景要能直接执行工具并发送；
+# 2. 不要 tool-cua、tool-cordis、tool-document、plugin-manager/plugin-market —— 代回不操作
+#    桌面、不做 Cordis 诊断、不产出文档、不改 profile；
+# 3. 不要 progress-updates —— IM 派发会话的输出渲染器是 none，回合里的进度文字发不出去，
+#    加了只会让模型以为能对用户说话；
+# 4. 保留 tool-fs 的读写与 shell —— 分片 dump 要写盘，动画贴纸要靠 ffmpeg 抽帧；
+# 5. 保留 skill、compaction、delegation、ask_user —— 读群、切分片、归纳、大事先问都要用。
 #
 # 安装：把下面的 `- insert:` 块追加到 profile 的 cordis.patch.yml
 # （Windows 上是 %USERPROFILE%\.dsh\profiles\<profile>\cordis.patch.yml），
@@ -84,6 +90,12 @@
 
                 **边界。** 只读用户点名的会话，不要把无关会话的内容主动展开；不输出凭据、会话文件内容
                 或 API hash；不替用户承诺他不知道的事；发现自己判断错了，立刻说明并停手。
+          - id: optional-working-directory-context
+            name: '@deepseek-ai/dsh-working-directory-context'
+            config:
+              required: false
+          - id: latest-reminder
+            name: '@deepseek-ai/dsh-latest-reminder'
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
@@ -98,25 +110,10 @@
             disabled: !!js process.platform !== 'win32'
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
-          - id: tool-fs-search
-            name: '@deepseek-ai/dsh-tool-fs-search'
-            config:
-              sampleOverCapGlobResults: false
-          - id: tool-jobs
-            name: '@deepseek-ai/dsh-tool-jobs'
-          - id: tool-schedule
-            name: '@deepseek-ai/dsh-tool-schedule'
           - id: skill-filesystem
             name: '@deepseek-ai/dsh-skill-filesystem'
-            config:
-              customSkillDirs:
-                - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills')
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
-          - id: command-goal
-            name: '@deepseek-ai/dsh-command-goal'
-          - id: tool-goal
-            name: '@deepseek-ai/dsh-tool-goal'
           - id: compaction
             name: cordis:group
             group: true
@@ -156,14 +153,8 @@
                   toolName: subagent_fork
           - id: tool-ask-user
             name: '@deepseek-ai/dsh-tool-ask-user'
-          - id: tool-todo
-            name: '@deepseek-ai/dsh-tool-todo'
-            config:
-              allowParallelInProgress: true
           - id: tool-web
             name: '@deepseek-ai/dsh-tool-web'
             config:
               fetch: true
               searchTimeoutMs: 60000
-          - id: present
-            name: '@deepseek-ai/dsh-tool-present'

@@ -437,18 +437,34 @@ account's phone number」；它断言的是**显式传了 `false`**，而不是�
 
 ### 「聊天回复」模式（agent preset）
 
-`presets/chat-reply.patch.yml` 把上面这套流程固化成 DSH 的一个可选模式：基于 shipped 的
-`standard` 组合，去掉 plan mode（聊天要能直接发送），persona 换成聊天场景的策略
-（先读、判断大小事、模仿语气、克制发送、看图、给链接、边界）。
+`presets/chat-reply.patch.yml` 把上面这套流程固化成 DSH 的一个可选模式。它按 DSH 的 `chat`
+（对话）模式形态裁剪：保留 persona（先读、判断大小事、模仿语气、克制发送、看图、给链接、边界）、
+时间/最新信息提示、`tool-fs`、`tool-skill`（读 `telegram-read` 技能）、compaction、delegation、
+`tool-ask-user` 与 `tool-web`，供聊天场景直接读消息、落盘分片、派子智能体归纳后回复。
 
 安装：把该文件的 `- insert:` 块追加到 profile 的 `cordis.patch.yml`。loader 会热加载，
 条目状态变 `active` 后即可在模式选择器里选到；想让 IM 自动回复也用它，把本行 `sources[].dispatch.agentPreset`
 改成 `chat-reply`。
 
-模板按 DSH 0.4 对齐：DSH 从 0.3 起移除了 workflow 与 Ralph 工具，`0.34.4` 及之后的模板不再包含
+模板按 DSH `0.4.1-alpha.2` 对齐。DSH 在 `0.4.1-alpha.1` 精简了会话模式：默认是智能体模式
+（`ptc`）；`standard` 改名为传统模式并默认关闭；`minimal` 隐藏；`cordis`（创造模式）移除；自定义
+预设仍可在「自定义」分组中使用。`chat-reply` 是独立的自定义预设，不覆盖任何内置行，所以不受这些
+开关影响；但它原先照搬的 `standard` 组合偏开发用途，现改为对话形态，并明确**不**加入：
+
+- `tool-cua`：DSH 现在要求预设显式挂载才会给电脑操作工具；代回消息不需要操作桌面；
+- `progress-updates`：IM 派发会话的 `output` 默认 `none`，回合里的进度文字不会发给聊天，加了只会让
+  模型误以为能对用户说话；回复仍走 `telegram_send` / `im_send`；
+- `tool-cordis` / `tool-document` / `plugin-manager` / `plugin-market` 与 plan mode：不属于聊天代回；
+- `tool-schedule` / `tool-jobs` / `tool-goal` / `command-goal` / `tool-todo` / `tool-present` /
+  `tool-fs-search`：精简掉的开发类工具。
+- 也不再挂 `dsh-agent-preset` 自带的 `dsh-doc` / `dsh-upgrade-plugin` 技能目录：聊天回复只需要
+  `telegram-read` 这类运行时技能，`tool-skill` 与 `skill-filesystem` 仍保留以发现它们。
+
+DSH 从 0.3 起移除了 workflow 与 Ralph 工具，`0.34.4` 及之后的模板不再包含
 `@deepseek-ai/dsh-workflow-ptc`、`@deepseek-ai/dsh-tool-workflow` 与 `workflowEngine` 隔离。若你的
-profile 里是从 `≤0.34.3` 的模板或旧版本复制来的 `chat-reply`，请删除这些旧条目或按最新模板重建；
-否则 DSH 0.4 会报 `agent-preset/invalid`，表现为群消息已收到、但不自动回复。
+profile 里是从旧版本模板复制来的 `chat-reply`，请删除这些旧条目并按最新模板重建；否则 DSH 0.4 会报
+`agent-preset/invalid`，表现为群消息已收到、但不自动回复。profile 里的旧副本（含旧 persona 与已移除
+工具）不会随插件升级自动更新，需要手动替换 `preset-chat-reply` 这一行。
 
 ## 运行与排错
 

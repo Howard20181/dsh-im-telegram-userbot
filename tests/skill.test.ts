@@ -24,7 +24,7 @@ test('both bundled skills parse into runtime definitions with their bodies', () 
   assert.equal(install.name, 'telegram-userbot-install')
   assert.equal(install.source, 'bundled')
   assert.match(install.description, /安装/)
-  assert.match(install.content, /dsh-im-telegram-userbot@0\.34\.21/)
+  assert.match(install.content, /dsh-im-telegram-userbot@0\.34\.22/)
   assert.match(install.content, /include:im-telegram/)
   assert.match(install.content, /api_id/)
 })
@@ -34,10 +34,26 @@ test('bundledSkillFiles names every shipped skill', () => {
   assert.deepEqual(names.sort(), ['telegram-read', 'telegram-userbot-install'])
 })
 
-test('the shipped chat-reply preset omits plugins DSH no longer provides', () => {
+test('the shipped chat-reply preset follows the chat-mode shape without CUA or progress updates', () => {
   const preset = readFileSync(new URL('../presets/chat-reply.patch.yml', import.meta.url), 'utf8')
   assert.doesNotMatch(preset, /@deepseek-ai\/dsh-workflow-ptc|@deepseek-ai\/dsh-tool-workflow|workflowEngine/)
+  // Chat-reply keeps the capabilities an IM reply actually uses.
   assert.match(preset, /@deepseek-ai\/dsh-tool-subagent/)
+  assert.match(preset, /@deepseek-ai\/dsh-tool-ask-user/)
+  assert.match(preset, /@deepseek-ai\/dsh-tool-fs\b/)
+  assert.match(preset, /@deepseek-ai\/dsh-tool-skill\b/)
+  assert.match(preset, /@deepseek-ai\/dsh-skill-filesystem/)
+  // DSH's conversational chat mode adds these; chat-reply follows it.
+  assert.match(preset, /@deepseek-ai\/dsh-latest-reminder/)
+  assert.match(preset, /@deepseek-ai\/dsh-working-directory-context/)
+  // Not added on purpose: desktop control, progress narration, and code/dev-only tools.
+  assert.doesNotMatch(preset, /@deepseek-ai\/dsh-tool-cua\b/)
+  assert.doesNotMatch(preset, /@deepseek-ai\/dsh-progress-updates\b/)
+  assert.doesNotMatch(preset, /@deepseek-ai\/dsh-tool-cordis\b|@deepseek-ai\/dsh-tool-document\b/)
+  assert.doesNotMatch(preset, /@deepseek-ai\/dsh-plugin-manager\/tools|@deepseek-ai\/dsh-plugin-market\/tools/)
+  assert.doesNotMatch(preset, /@deepseek-ai\/dsh-tool-schedule\b|@deepseek-ai\/dsh-tool-jobs\b/)
+  assert.doesNotMatch(preset, /@deepseek-ai\/dsh-tool-goal\b|@deepseek-ai\/dsh-command-goal\b/)
+  assert.doesNotMatch(preset, /@deepseek-ai\/dsh-tool-todo\b|@deepseek-ai\/dsh-tool-present\b/)
 })
 
 test('frontmatter missing required fields is refused', () => {
